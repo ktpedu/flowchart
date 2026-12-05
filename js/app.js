@@ -42,7 +42,12 @@ class App {
     // Initial render & sync
     this.renderer.render();
     setTimeout(() => {
-      this.renderer.fitToScreen();
+      const isBlank = this.model.program.nodes.length <= 2 && this.model.getFunctions().length === 0;
+      if (isBlank) {
+        this.renderer.resetZoom();
+      } else {
+        this.renderer.fitToScreen();
+      }
     }, 100);
     this.renderFunctionBar();
     this.updateCodeView();
@@ -81,8 +86,8 @@ class App {
     } catch (e) {
       console.warn('Could not load from localStorage', e);
     }
-    // Load default example if empty
-    this.model.loadJSON(getLocalizedProgram(examples[0], i18n.currentLang));
+    // Start with a blank flowchart (Start -> End) if no saved state exists
+    this.model.program = this.model.createDefaultProgram();
   }
 
   // --- SIMULATOR EVENT HOOKS ---

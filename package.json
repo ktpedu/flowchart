@@ -1,0 +1,11 @@
+{
+  "name": "flowchart-simulator",
+  "version": "2.0.0",
+  "description": "Web-based Interactive Flowchart Simulator with AST Parser, Static Type Checker, Multi-Language AST Code Generator, Turtle Graphics, Virtual File I/O, and Subroutines.",
+  "author": "Teacher PANITTHA BOONYONG (Computer Science)",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "test": "node tests/run_tests.mjs"
+  }
+}

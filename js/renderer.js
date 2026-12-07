@@ -19,9 +19,19 @@ export class FlowchartRenderer {
 
     // Layout configuration
     this.NODE_WIDTH = 180;
+    this.MAX_NODE_WIDTH = 228;
     this.NODE_HEIGHT = 44;
     this.VERT_GAP = 50;
     this.HORIZ_GAP = 44;
+
+    // Offscreen canvas context for accurate text measurement (Thai + Latin)
+    this._measureCtx = null;
+    this._wordSegmenter = (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function')
+      ? new Intl.Segmenter('th', { granularity: 'word' })
+      : null;
+    this._graphemeSegmenter = (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function')
+      ? new Intl.Segmenter('th', { granularity: 'grapheme' })
+      : null;
 
     // Active executing node
     this.activeNodeId = null;
@@ -243,6 +253,303 @@ export class FlowchartRenderer {
     }
   }
 
+  // --- TEXT MEASUREMENT & MULTILINE WRAPPING ---
+  measureTextWidth(text, fontSize = 12) {
+    if (!text) return 0;
+    if (!this._measureCtx && typeof document !== 'undefined') {
+      const canvas = document.createElement('canvas');
+      this._measureCtx = canvas.getContext('2d');
+    }
+    if (this._measureCtx) {
+      this._measureCtx.font = `600 ${fontSize}px system-ui, -apple-system, sans-serif`;
+      return this._measureCtx.measureText(text).width;
+    }
+    // Fallback heuristic if rendered without DOM
+    const visible = String(text).replace(/[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/g, '');
+    return visible.length * fontSize * 0.58;
+  }
+
+  splitGraphemes(text) {
+    if (this._graphemeSegmenter) {
+      return Array.from(this._graphemeSegmenter.segment(text), s => s.segment);
+    }
+    return text.match(/\P{M}\p{M}*/gu) || Array.from(text);
+  }
+
+  tokenizeForWrap(text) {
+    if (this._wordSegmenter) {
+      return Array.from(this._wordSegmenter.segment(text), s => s.segment);
+    }
+    return text.match(/\s+|\S+/g) || [text];
+  }
+
+  wrapText(text, maxWidth, fontSize = 12) {
+    const raw = String(text ?? '');
+    if (!raw) return { lines: [''], maxLineWidth: 0 };
+
+    const paragraphs = raw.split(/\r?\n/);
+    const lines = [];
+
+    for (const para of paragraphs) {
+      if (para === '') {
+        lines.push('');
+        continue;
+      }
+      const tokens = this.tokenizeForWrap(para);
+      let current = '';
+
+      for (const token of tokens) {
+        if (!current) {
+          const trimmed = token.trimStart();
+          if (!trimmed) continue;
+          if (this.measureTextWidth(trimmed, fontSize) <= maxWidth) {
+            current = trimmed;
+          } else {
+            // Single token wider than maxWidth: break cleanly by grapheme cluster (never splits Thai marks)
+            let chunk = '';
+            for (const g of this.splitGraphemes(trimmed)) {
+              if (chunk && this.measureTextWidth(chunk + g, fontSize) > maxWidth) {
+                lines.push(chunk);
+                chunk = g;
+              } else {
+                chunk += g;
+              }
+            }
+            current = chunk;
+          }
+          continue;
+        }
+
+        const candidate = current + token;
+        if (this.measureTextWidth(candidate, fontSize) <= maxWidth) {
+          current = candidate;
+        } else {
+          const finished = current.trimEnd();
+          if (finished) lines.push(finished);
+
+          const nextToken = token.trimStart();
+          if (!nextToken) {
+            current = '';
+          } else if (this.measureTextWidth(nextToken, fontSize) <= maxWidth) {
+            current = nextToken;
+          } else {
+            let chunk = '';
+            for (const g of this.splitGraphemes(nextToken)) {
+              if (chunk && this.measureTextWidth(chunk + g, fontSize) > maxWidth) {
+                lines.push(chunk);
+                chunk = g;
+              } else {
+                chunk += g;
+              }
+            }
+            current = chunk;
+          }
+        }
+      }
+
+      if (current.trimEnd()) {
+        lines.push(current.trimEnd());
+      }
+    }
+
+    if (lines.length === 0) lines.push('');
+    const maxLineWidth = lines.reduce((m, l) => Math.max(m, this.measureTextWidth(l, fontSize)), 0);
+    return { lines, maxLineWidth };
+  }
+
+  getNodeLabel(node) {
+    switch (node.type) {
+      case 'start': {
+        const activeFn = this.model.getActiveFunction();
+        if (activeFn) {
+          const paramsStr = (activeFn.params || []).map(p => p.name).join(', ');
+          return `${activeFn.name}(${paramsStr})`;
+        }
+        return i18n.t('nodeMain');
+      }
+      case 'end':
+        return i18n.t('nodeEnd');
+      case 'declare': {
+        const formattedNames = String(node.data.name || '')
+          .split(',')
+          .map(n => n.trim())
+          .filter(Boolean)
+          .join(', ');
+        const localizedType = i18n.typeLabel(node.data.varType);
+        return `${localizedType} ${formattedNames}${node.data.isArray ? `[${node.data.arraySize || 10}]` : ''}`;
+      }
+      case 'assign':
+        return `${node.data.variable} = ${node.data.expression}`;
+      case 'input':
+        return `${i18n.t('nodeInput')} ${node.data.variable}`;
+      case 'output':
+        return node.data.expression ? `${i18n.t('nodeOutput')} ${node.data.expression}` : i18n.t('nodeOutput');
+      case 'comment':
+        return `// ${node.data.text}`;
+      case 'call':
+        return `${i18n.t('nodeCall')} ${node.data.expression}`;
+      case 'forward':
+        return `${i18n.t('nodeForward')} ${node.data.expression || 100}`;
+      case 'turn': {
+        const dirText = i18n.currentLang === 'th'
+          ? (node.data.direction === 'left' ? 'ซ้าย' : 'ขวา')
+          : (node.data.direction === 'left' ? 'Left' : 'Right');
+        return `${i18n.t('nodeTurn')} ${dirText} ${node.data.expression || 90}`;
+      }
+      case 'clear':
+        return i18n.t('nodeClear');
+      case 'home':
+        return i18n.t('nodeHome');
+      case 'pen': {
+        const penState = node.data.mode === 'up' ? i18n.t('penUp') : i18n.t('penDown');
+        return `${i18n.t('nodePen')} ${penState}`;
+      }
+      case 'read':
+        return `${i18n.t('nodeRead')} ${node.data.variable || 'line'}`;
+      case 'write':
+        return `${i18n.t('nodeWrite')} ${node.data.expression || 'data'}`;
+      case 'open':
+        return `${i18n.t('nodeOpen')} ${node.data.filename || '"data.txt"'}`;
+      case 'close':
+        return `${i18n.t('nodeClose')} ${node.data.filename || '"data.txt"'}`;
+      case 'if':
+        return node.data.condition || '';
+      case 'while':
+        return `${i18n.t('shapeWhile')} ${node.data.condition || ''}`.trim();
+      case 'for': {
+        const dir = node.data.direction === 'dec' ? '-' : '+';
+        return `${i18n.t('shapeFor')} ${node.data.variable}=${node.data.start}..${node.data.end} (${dir}${node.data.step || 1})`;
+      }
+      case 'do':
+        return `${i18n.t('shapeDo')} ${node.data.condition || ''}`.trim();
+      default:
+        return '';
+    }
+  }
+
+  computeNodeBox(node) {
+    const label = this.getNodeLabel(node);
+
+    // Decision diamond: text rectangle (wText, hText) must stay strictly inside diamond (wText/w + hText/h <= 0.92)
+    if (node.type === 'if') {
+      const singleFont = 12;
+      const singleW = this.measureTextWidth(label, singleFont);
+      const hasNewline = label.includes('\n');
+      if (!hasNewline && (singleW + 14) / this.NODE_WIDTH + 16 / this.NODE_HEIGHT <= 0.92) {
+        return {
+          width: this.NODE_WIDTH,
+          height: this.NODE_HEIGHT,
+          lines: [label],
+          fontSize: singleFont,
+          lineHeight: 16,
+          label
+        };
+      }
+      const fontSize = 11.5;
+      const lineHeight = 17;
+      const wrapped = this.wrapText(label, 145, fontSize);
+      const textW = Math.max(wrapped.maxLineWidth + 16, 48);
+      const textH = wrapped.lines.length * lineHeight + 4;
+      const w = Math.max(this.NODE_WIDTH, Math.min(264, Math.ceil(textW / 0.56)));
+      const rem = Math.max(0.28, 0.92 - textW / w);
+      const h = Math.max(this.NODE_HEIGHT, Math.ceil(textH / rem));
+      return {
+        width: w,
+        height: h,
+        lines: wrapped.lines,
+        fontSize,
+        lineHeight,
+        label
+      };
+    }
+
+    // Horizontal & vertical padding needed by each shape geometry
+    const padXMap = {
+      assign: 26,
+      comment: 26,
+      home: 26,
+      declare: 36,
+      start: 40,
+      end: 40,
+      call: 44,
+      input: 50,
+      output: 50,
+      while: 48,
+      for: 48,
+      do: 48,
+      forward: 50,
+      clear: 48,
+      pen: 50,
+      read: 50,
+      write: 50,
+      open: 50,
+      close: 50,
+      turn: 56
+    };
+    const padX = padXMap[node.type] ?? 34;
+    const extraTop = node.type === 'declare' ? 9 : (node.type === 'home' ? 10 : 0);
+    const padY = 22 + extraTop;
+
+    const baseFont = node.type === 'for' ? 11.5 : 12.5;
+    const multiFont = 12;
+    const lineHeight = 18;
+    const hasNewline = label.includes('\n');
+    const singleW = this.measureTextWidth(label, baseFont);
+
+    if (!hasNewline && singleW + padX <= this.NODE_WIDTH) {
+      return {
+        width: this.NODE_WIDTH,
+        height: this.NODE_HEIGHT,
+        lines: [label],
+        fontSize: baseFont,
+        lineHeight,
+        label
+      };
+    }
+
+    // Gently widen up to MAX_NODE_WIDTH for medium single-line text
+    const medFont = 12;
+    const medW = this.measureTextWidth(label, medFont);
+    if (!hasNewline && medW + padX <= this.MAX_NODE_WIDTH) {
+      return {
+        width: Math.max(this.NODE_WIDTH, Math.ceil(medW + padX)),
+        height: this.NODE_HEIGHT,
+        lines: [label],
+        fontSize: medFont,
+        lineHeight,
+        label
+      };
+    }
+
+    // Wrap into multiple lines inside MAX_NODE_WIDTH and expand height automatically
+    const maxTextWidth = this.MAX_NODE_WIDTH - padX;
+    const wrapped = this.wrapText(label, maxTextWidth, multiFont);
+    const width = Math.max(this.NODE_WIDTH, Math.min(this.MAX_NODE_WIDTH, Math.ceil(wrapped.maxLineWidth + padX)));
+    const height = Math.max(this.NODE_HEIGHT, wrapped.lines.length * lineHeight + padY);
+    return {
+      width,
+      height,
+      lines: wrapped.lines,
+      fontSize: multiFont,
+      lineHeight,
+      label
+    };
+  }
+
+  renderMultilineText(lines, x, centerY, fontSize, lineHeight, fill) {
+    const safeLines = (lines && lines.length > 0) ? lines : [''];
+    const totalSpan = (safeLines.length - 1) * lineHeight;
+    const firstY = centerY - totalSpan / 2 + fontSize * 0.35;
+    const tspans = safeLines.map((line, idx) => {
+      const escaped = this.escapeXml(line);
+      if (idx === 0) {
+        return `<tspan x="${x}" y="${firstY.toFixed(1)}">${escaped}</tspan>`;
+      }
+      return `<tspan x="${x}" dy="${lineHeight}">${escaped}</tspan>`;
+    }).join('');
+    return `<text x="${x}" y="${firstY.toFixed(1)}" text-anchor="middle" fill="${fill}" font-size="${fontSize}" font-weight="600" font-family="system-ui, -apple-system, sans-serif" pointer-events="none">${tspans}</text>`;
+  }
+
   // --- LAYOUT ENGINE ---
   // Recursively measures the tree and computes asymmetric left/right extents so nested branches never overlap
   measureTree(nodeList) {
@@ -285,11 +592,13 @@ export class FlowchartRenderer {
   }
 
   measureNode(node) {
+    const box = this.computeNodeBox(node);
+
     switch (node.type) {
       case 'if': {
         const trueLayout = this.measureTree(node.data.trueBranch || []);
         const falseLayout = this.measureTree(node.data.falseBranch || []);
-        const minOffset = this.NODE_WIDTH / 2 + 42;
+        const minOffset = box.width / 2 + 42;
         const leftOffset = Math.max(minOffset, falseLayout.rightWidth + this.HORIZ_GAP);
         const rightOffset = Math.max(minOffset, trueLayout.leftWidth + this.HORIZ_GAP);
         const leftWidth = leftOffset + falseLayout.leftWidth;
@@ -298,10 +607,11 @@ export class FlowchartRenderer {
         const topGap = 34;
         const bottomGap = 36;
         const branchHeight = Math.max(trueLayout.height, falseLayout.height, 44);
-        const height = this.NODE_HEIGHT + topGap + branchHeight + bottomGap;
+        const height = box.height + topGap + branchHeight + bottomGap;
         return {
           node,
           type: 'if',
+          box,
           width,
           leftWidth,
           rightWidth,
@@ -318,13 +628,14 @@ export class FlowchartRenderer {
       case 'while':
       case 'for': {
         const bodyLayout = this.measureTree(node.data.body || []);
-        const leftWidth = Math.max(this.NODE_WIDTH / 2 + 34, bodyLayout.leftWidth + 36);
-        const rightWidth = Math.max(this.NODE_WIDTH / 2 + 34, bodyLayout.rightWidth + 36);
+        const leftWidth = Math.max(box.width / 2 + 34, bodyLayout.leftWidth + 36);
+        const rightWidth = Math.max(box.width / 2 + 34, bodyLayout.rightWidth + 36);
         const width = leftWidth + rightWidth;
-        const height = this.NODE_HEIGHT + 30 + Math.max(bodyLayout.height, 40) + 34;
+        const height = box.height + 30 + Math.max(bodyLayout.height, 40) + 34;
         return {
           node,
           type: node.type,
+          box,
           width,
           leftWidth,
           rightWidth,
@@ -335,13 +646,14 @@ export class FlowchartRenderer {
 
       case 'do': {
         const bodyLayout = this.measureTree(node.data.body || []);
-        const leftWidth = Math.max(this.NODE_WIDTH / 2 + 34, bodyLayout.leftWidth + 36);
-        const rightWidth = Math.max(this.NODE_WIDTH / 2 + 34, bodyLayout.rightWidth + 36);
+        const leftWidth = Math.max(box.width / 2 + 34, bodyLayout.leftWidth + 36);
+        const rightWidth = Math.max(box.width / 2 + 34, bodyLayout.rightWidth + 36);
         const width = leftWidth + rightWidth;
-        const height = 28 + Math.max(bodyLayout.height, 40) + 30 + this.NODE_HEIGHT;
+        const height = 28 + Math.max(bodyLayout.height, 40) + 30 + box.height;
         return {
           node,
           type: 'do',
+          box,
           width,
           leftWidth,
           rightWidth,
@@ -354,10 +666,11 @@ export class FlowchartRenderer {
         return {
           node,
           type: 'standard',
-          leftWidth: this.NODE_WIDTH / 2,
-          rightWidth: this.NODE_WIDTH / 2,
-          width: this.NODE_WIDTH,
-          height: this.NODE_HEIGHT
+          box,
+          leftWidth: box.width / 2,
+          rightWidth: box.width / 2,
+          width: box.width,
+          height: box.height
         };
     }
   }
@@ -463,8 +776,6 @@ export class FlowchartRenderer {
 
   // Render specific node items
   renderNodeItem(item, centerX, y) {
-    const node = item.node;
-
     switch (item.type) {
       case 'if':
         return this.renderIfNode(item, centerX, y);
@@ -475,59 +786,45 @@ export class FlowchartRenderer {
       case 'do':
         return this.renderDoNode(item, centerX, y);
       default:
-        return this.renderStandardNode(node, centerX, y);
+        return this.renderStandardNode(item, centerX, y);
     }
   }
 
   // Render standard shape (Start, End, Declare, Assign, Input, Output, Comment, Call)
-  renderStandardNode(node, cx, y) {
-    const w = this.NODE_WIDTH;
-    const h = this.NODE_HEIGHT;
+  renderStandardNode(item, cx, y) {
+    const node = item.node || item;
+    const box = item.box || this.computeNodeBox(node);
+    const w = box.width;
+    const h = box.height;
     const x = cx - w / 2;
     const isActive = this.activeNodeId === node.id;
     const hasBp = this.simulator.hasBreakpoint(node.id);
 
     let shapeSvg = '';
-    let label = '';
     let textColor = '#1e293b';
 
     switch (node.type) {
       case 'start': {
         // Terminal Start: Modern soft indigo pill (shows Main / เริ่มต้น or custom function signature)
-        shapeSvg = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.8" filter="url(#shadow)" />`;
-        const activeFn = this.model.getActiveFunction();
-        if (activeFn) {
-          const paramsStr = (activeFn.params || []).map(p => p.name).join(', ');
-          label = `${activeFn.name}(${paramsStr})`;
-        } else {
-          label = i18n.t('nodeMain');
-        }
+        shapeSvg = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(h / 2, 22)}" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.8" filter="url(#shadow)" />`;
         textColor = '#1e1b4b';
         break;
       }
 
       case 'end':
         // Terminal Stop: Modern soft indigo pill
-        shapeSvg = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.8" filter="url(#shadow)" />`;
-        label = i18n.t('nodeEnd');
+        shapeSvg = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(h / 2, 22)}" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.8" filter="url(#shadow)" />`;
         textColor = '#1e1b4b';
         break;
 
       case 'declare': {
         // ISO 5807 Internal Storage symbol (Declare): rectangle with top horizontal line and left vertical line
-        const formattedNames = String(node.data.name || '')
-          .split(',')
-          .map(n => n.trim())
-          .filter(Boolean)
-          .join(', ');
-        const localizedType = i18n.typeLabel(node.data.varType);
         const lineStroke = isActive ? '#5eead4' : '#ca8a04';
         shapeSvg = `
           <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="0" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />
           <line x1="${x}" y1="${y + 9}" x2="${x + w}" y2="${y + 9}" stroke="${lineStroke}" stroke-width="1.4" />
           <line x1="${x + 12}" y1="${y}" x2="${x + 12}" y2="${y + h}" stroke="${lineStroke}" stroke-width="1.4" />
         `;
-        label = `${localizedType} ${formattedNames}${node.data.isArray ? `[${node.data.arraySize || 10}]` : ''}`;
         textColor = isActive ? '#ffffff' : '#422006';
         break;
       }
@@ -535,7 +832,6 @@ export class FlowchartRenderer {
       case 'assign': {
         // ISO 5807 Process symbol (Assign): sharp 90-degree rectangle
         shapeSvg = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="0" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />`;
-        label = `${node.data.variable} = ${node.data.expression}`;
         textColor = isActive ? '#ffffff' : '#422006';
         break;
       }
@@ -545,7 +841,6 @@ export class FlowchartRenderer {
         const slant = 14;
         const points = `${x + slant},${y} ${x + w},${y} ${x + w - slant},${y + h} ${x},${y + h}`;
         shapeSvg = `<polygon points="${points}" fill="${isActive ? '#0f766e' : '#e0f2fe'}" stroke="${isActive ? '#115e59' : '#0284c7'}" stroke-width="${isActive ? 2 : 1.6}" filter="url(#shadow)" />`;
-        label = `${i18n.t('nodeInput')} ${node.data.variable}`;
         textColor = isActive ? '#ffffff' : '#0c4a6e';
         break;
       }
@@ -555,7 +850,6 @@ export class FlowchartRenderer {
         const slant = 14;
         const points = `${x + slant},${y} ${x + w},${y} ${x + w - slant},${y + h} ${x},${y + h}`;
         shapeSvg = `<polygon points="${points}" fill="${isActive ? '#0f766e' : '#d1fae5'}" stroke="${isActive ? '#115e59' : '#059669'}" stroke-width="${isActive ? 2 : 1.6}" filter="url(#shadow)" />`;
-        label = node.data.expression ? `${i18n.t('nodeOutput')} ${node.data.expression}` : i18n.t('nodeOutput');
         textColor = isActive ? '#ffffff' : '#064e3b';
         break;
       }
@@ -563,7 +857,6 @@ export class FlowchartRenderer {
       case 'comment':
         // Comment note: Sharp 90-degree dashed rectangle
         shapeSvg = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="0" fill="#f8fafc" stroke="#64748b" stroke-width="1.4" stroke-dasharray="5,3" filter="url(#shadow)" />`;
-        label = `// ${node.data.text}`;
         textColor = '#334155';
         break;
 
@@ -574,7 +867,6 @@ export class FlowchartRenderer {
           <line x1="${x + 12}" y1="${y}" x2="${x + 12}" y2="${y + h}" stroke="#7c3aed" stroke-width="1.4" />
           <line x1="${x + w - 12}" y1="${y}" x2="${x + w - 12}" y2="${y + h}" stroke="#7c3aed" stroke-width="1.4" />
         `;
-        label = `${i18n.t('nodeCall')} ${node.data.expression}`;
         textColor = '#4c1d95';
         break;
 
@@ -583,7 +875,6 @@ export class FlowchartRenderer {
         // Chevron arrow pointing right
         const pts = `${x},${y} ${x + w - 16},${y} ${x + w},${y + h / 2} ${x + w - 16},${y + h} ${x},${y + h} ${x + 14},${y + h / 2}`;
         shapeSvg = `<polygon points="${pts}" fill="${isActive ? '#0f766e' : '#d1fae5'}" stroke="${isActive ? '#115e59' : '#059669'}" stroke-width="1.6" filter="url(#shadow)" />`;
-        label = `${i18n.t('nodeForward')} ${node.data.expression || 100}`;
         textColor = isActive ? '#ffffff' : '#064e3b';
         break;
       }
@@ -594,8 +885,6 @@ export class FlowchartRenderer {
         const inset = 6;
         const pts = `${x},${y + h / 2} ${x + aw},${y} ${x + aw},${y + inset} ${x + w - aw},${y + inset} ${x + w - aw},${y} ${x + w},${y + h / 2} ${x + w - aw},${y + h} ${x + w - aw},${y + h - inset} ${x + aw},${y + h - inset} ${x + aw},${y + h}`;
         shapeSvg = `<polygon points="${pts}" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />`;
-        const dirText = i18n.currentLang === 'th' ? (node.data.direction === 'left' ? 'ซ้าย' : 'ขวา') : (node.data.direction === 'left' ? 'Left' : 'Right');
-        label = `${i18n.t('nodeTurn')} ${dirText} ${node.data.expression || 90}`;
         textColor = isActive ? '#ffffff' : '#422006';
         break;
       }
@@ -609,7 +898,6 @@ export class FlowchartRenderer {
           <polygon points="${pts}" fill="${isActive ? '#0f766e' : '#d1fae5'}" stroke="${strokeCol}" stroke-width="1.6" filter="url(#shadow)" />
           <line x1="${tabX}" y1="${y}" x2="${tabX}" y2="${y + h}" stroke="${isActive ? '#5eead4' : '#059669'}" stroke-width="1.4" />
         `;
-        label = i18n.t('nodeClear');
         textColor = isActive ? '#ffffff' : '#064e3b';
         break;
       }
@@ -618,7 +906,6 @@ export class FlowchartRenderer {
         // House pentagon (pitched roof at top)
         const pts = `${x + w / 2},${y} ${x + w},${y + 12} ${x + w},${y + h} ${x},${y + h} ${x},${y + 12}`;
         shapeSvg = `<polygon points="${pts}" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />`;
-        label = i18n.t('nodeHome');
         textColor = isActive ? '#ffffff' : '#422006';
         break;
       }
@@ -633,8 +920,6 @@ export class FlowchartRenderer {
           <line x1="${x + 12}" y1="${y}" x2="${x + 12}" y2="${y + h}" stroke="${lineCol}" stroke-width="1.4" />
           <line x1="${tipX}" y1="${y}" x2="${tipX}" y2="${y + h}" stroke="${lineCol}" stroke-width="1.4" />
         `;
-        const penState = node.data.mode === 'up' ? i18n.t('penUp') : i18n.t('penDown');
-        label = `${i18n.t('nodePen')} ${penState}`;
         textColor = isActive ? '#ffffff' : '#422006';
         break;
       }
@@ -642,20 +927,20 @@ export class FlowchartRenderer {
       // --- FILES ---
       case 'read': {
         // Rounded left arc + concave right arc (Direct-access / File Read)
-        const r = h / 2;
-        const d = `M ${x + r} ${y} L ${x + w} ${y} Q ${x + w - 16} ${y + r} ${x + w} ${y + h} L ${x + r} ${y + h} Q ${x} ${y + h} ${x} ${y + r} Q ${x} ${y} ${x + r} ${y} Z`;
+        const rx = Math.min(h / 2, 22);
+        const midY = y + h / 2;
+        const d = `M ${x + rx} ${y} L ${x + w} ${y} Q ${x + w - 16} ${midY} ${x + w} ${y + h} L ${x + rx} ${y + h} Q ${x} ${y + h} ${x} ${midY} Q ${x} ${y} ${x + rx} ${y} Z`;
         shapeSvg = `<path d="${d}" fill="${isActive ? '#0f766e' : '#e0f2fe'}" stroke="${isActive ? '#115e59' : '#0284c7'}" stroke-width="1.6" filter="url(#shadow)" />`;
-        label = `${i18n.t('nodeRead')} ${node.data.variable || 'line'}`;
         textColor = isActive ? '#ffffff' : '#0c4a6e';
         break;
       }
 
       case 'write': {
         // Rounded left arc + concave right arc (File Write)
-        const r = h / 2;
-        const d = `M ${x + r} ${y} L ${x + w} ${y} Q ${x + w - 16} ${y + r} ${x + w} ${y + h} L ${x + r} ${y + h} Q ${x} ${y + h} ${x} ${y + r} Q ${x} ${y} ${x + r} ${y} Z`;
+        const rx = Math.min(h / 2, 22);
+        const midY = y + h / 2;
+        const d = `M ${x + rx} ${y} L ${x + w} ${y} Q ${x + w - 16} ${midY} ${x + w} ${y + h} L ${x + rx} ${y + h} Q ${x} ${y + h} ${x} ${midY} Q ${x} ${y} ${x + rx} ${y} Z`;
         shapeSvg = `<path d="${d}" fill="${isActive ? '#0f766e' : '#d1fae5'}" stroke="${isActive ? '#115e59' : '#059669'}" stroke-width="1.6" filter="url(#shadow)" />`;
-        label = `${i18n.t('nodeWrite')} ${node.data.expression || 'data'}`;
         textColor = isActive ? '#ffffff' : '#064e3b';
         break;
       }
@@ -663,14 +948,13 @@ export class FlowchartRenderer {
       case 'open': {
         // Folded top-left corner + concave right arc (File Open)
         const fold = 14;
-        const r = h / 2;
+        const midY = y + h / 2;
         const lineCol = isActive ? '#5eead4' : '#ca8a04';
-        const d = `M ${x + fold} ${y} L ${x + w} ${y} Q ${x + w - 16} ${y + r} ${x + w} ${y + h} L ${x} ${y + h} L ${x} ${y + fold} Z`;
+        const d = `M ${x + fold} ${y} L ${x + w} ${y} Q ${x + w - 16} ${midY} ${x + w} ${y + h} L ${x} ${y + h} L ${x} ${y + fold} Z`;
         shapeSvg = `
           <path d="${d}" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />
           <path d="M ${x + fold} ${y} L ${x + fold} ${y + fold} L ${x} ${y + fold}" fill="none" stroke="${lineCol}" stroke-width="1.4" />
         `;
-        label = `${i18n.t('nodeOpen')} ${node.data.filename || '"data.txt"'}`;
         textColor = isActive ? '#ffffff' : '#422006';
         break;
       }
@@ -678,14 +962,14 @@ export class FlowchartRenderer {
       case 'close': {
         // Rounded left arc + folded top-right corner (File Close)
         const fold = 14;
-        const r = h / 2;
+        const rx = Math.min(h / 2, 22);
+        const midY = y + h / 2;
         const lineCol = isActive ? '#5eead4' : '#ca8a04';
-        const d = `M ${x + r} ${y} L ${x + w - fold} ${y} L ${x + w} ${y + fold} L ${x + w} ${y + h} L ${x + r} ${y + h} Q ${x} ${y + h} ${x} ${y + r} Q ${x} ${y} ${x + r} ${y} Z`;
+        const d = `M ${x + rx} ${y} L ${x + w - fold} ${y} L ${x + w} ${y + fold} L ${x + w} ${y + h} L ${x + rx} ${y + h} Q ${x} ${y + h} ${x} ${midY} Q ${x} ${y} ${x + rx} ${y} Z`;
         shapeSvg = `
           <path d="${d}" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />
           <path d="M ${x + w - fold} ${y} L ${x + w - fold} ${y + fold} L ${x + w} ${y + fold}" fill="none" stroke="${lineCol}" stroke-width="1.4" />
         `;
-        label = `${i18n.t('nodeClose')} ${node.data.filename || '"data.txt"'}`;
         textColor = isActive ? '#ffffff' : '#422006';
         break;
       }
@@ -706,27 +990,26 @@ export class FlowchartRenderer {
       ? `<rect x="${x - 5}" y="${y - 5}" width="${w + 10}" height="${h + 10}" rx="10" fill="none" stroke="#f59e0b" stroke-width="3.5" filter="url(#glow)" class="node-active-halo" />`
       : '';
 
-    // Fit text cleanly inside shape with smooth font-size scaling
-    const displayLabel = label.length > 29 ? label.substring(0, 27) + '...' : label;
-    const fontSize = displayLabel.length > 23 ? 11 : (displayLabel.length > 18 ? 11.8 : 12.5);
     let textX = cx;
-    let textY = y + h / 2 + 4.5;
+    let textCenterY = y + h / 2;
     if (node.type === 'declare') {
       textX = cx + 6;
-      textY = y + h / 2 + 8;
+      textCenterY = y + 9 + (h - 9) / 2;
     } else if (node.type === 'clear') {
       textX = cx - 7;
     } else if (node.type === 'home') {
-      textY = y + h / 2 + 8;
+      textCenterY = y + 10 + (h - 10) / 2;
     } else if (node.type === 'pen') {
       textX = cx - 2;
     }
+
+    const textSvg = this.renderMultilineText(box.lines, textX, textCenterY, box.fontSize, box.lineHeight, textColor);
 
     return `
       <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${node.id}">
         ${activeHalo}
         ${shapeSvg}
-        <text x="${textX}" y="${textY}" text-anchor="middle" fill="${textColor}" font-size="${fontSize}" font-weight="600" font-family="system-ui, -apple-system, sans-serif" pointer-events="none">${this.escapeXml(displayLabel)}</text>
+        ${textSvg}
         ${bpElement}
       </g>
     `;
@@ -735,8 +1018,9 @@ export class FlowchartRenderer {
   // Render IF decision block (Decision layout: False on Left, True on Right)
   renderIfNode(item, cx, y) {
     const node = item.node;
-    const w = this.NODE_WIDTH;
-    const h = this.NODE_HEIGHT;
+    const box = item.box || this.computeNodeBox(node);
+    const w = box.width;
+    const h = box.height;
     const halfH = h / 2;
     const isActive = this.activeNodeId === node.id;
     const hasBp = this.simulator.hasBreakpoint(node.id);
@@ -763,15 +1047,13 @@ export class FlowchartRenderer {
     const octD = 2.4;
     const octPts = `${bpX - octR + octD},${bpY - octR} ${bpX + octR - octD},${bpY - octR} ${bpX + octR},${bpY - octR + octD} ${bpX + octR},${bpY + octR - octD} ${bpX + octR - octD},${bpY + octR} ${bpX - octR + octD},${bpY + octR} ${bpX - octR},${bpY + octR - octD} ${bpX - octR},${bpY - octR + octD}`;
 
-    const condLabel = (node.data.condition || '').length > 18
-      ? node.data.condition.substring(0, 16) + '...'
-      : (node.data.condition || '');
+    const textSvg = this.renderMultilineText(box.lines, cx, y + halfH, box.fontSize, box.lineHeight, isActive ? '#ffffff' : '#881337');
 
     let out = `
       <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${node.id}">
         ${isActive ? `<polygon points="${diamondPts}" fill="none" stroke="#f59e0b" stroke-width="4" filter="url(#glow)" />` : ''}
         <polygon points="${diamondPts}" fill="${isActive ? '#0f766e' : '#ffe4e6'}" stroke="${isActive ? '#115e59' : '#e11d48'}" stroke-width="${isActive ? 2 : 1.6}" filter="url(#shadow)" />
-        <text x="${cx}" y="${y + halfH + 4.5}" text-anchor="middle" fill="${isActive ? '#ffffff' : '#881337'}" font-size="12" font-weight="600" font-family="system-ui, -apple-system, sans-serif" pointer-events="none">${this.escapeXml(condLabel)}</text>
+        ${textSvg}
         ${hasBp ? `<polygon points="${octPts}" fill="#ef4444" stroke="#b91c1c" stroke-width="1" class="bp-dot" data-node-id="${node.id}" />` : ''}
       </g>
     `;
@@ -848,8 +1130,9 @@ export class FlowchartRenderer {
   // Render WHILE loop block (Loop block: Soft peach hexagon with orange border)
   renderWhileNode(item, cx, y) {
     const node = item.node;
-    const w = this.NODE_WIDTH;
-    const h = this.NODE_HEIGHT;
+    const box = item.box || this.computeNodeBox(node);
+    const w = box.width;
+    const h = box.height;
     const isActive = this.activeNodeId === node.id;
     const bodyNodes = node.data.body || [];
 
@@ -866,14 +1149,13 @@ export class FlowchartRenderer {
     const bpEl = hasBp
       ? `<polygon points="${octPts}" fill="#ef4444" stroke="#b91c1c" stroke-width="1" class="bp-dot" data-node-id="${node.id}" />`
       : `<circle cx="${bpX}" cy="${bpY}" r="4" fill="transparent" class="bp-dot-hover" data-node-id="${node.id}" />`;
-    const rawWhileLabel = `${i18n.t('shapeWhile')} ${node.data.condition || ''}`.trim();
-    const whileLabel = rawWhileLabel.length > 24 ? rawWhileLabel.substring(0, 22) + '...' : rawWhileLabel;
+    const textSvg = this.renderMultilineText(box.lines, cx, y + h / 2, box.fontSize, box.lineHeight, isActive ? '#ffffff' : '#7c2d12');
 
     let out = `
       <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${node.id}">
         ${isActive ? `<polygon points="${pts}" fill="none" stroke="#f59e0b" stroke-width="4" filter="url(#glow)" />` : ''}
         <polygon points="${pts}" fill="${isActive ? '#0f766e' : '#ffedd5'}" stroke="${isActive ? '#115e59' : '#ea580c'}" stroke-width="1.6" filter="url(#shadow)" />
-        <text x="${cx}" y="${y + h / 2 + 4.5}" text-anchor="middle" fill="${isActive ? '#ffffff' : '#7c2d12'}" font-size="12" font-weight="600" font-family="system-ui, -apple-system, sans-serif" pointer-events="none">${this.escapeXml(whileLabel)}</text>
+        ${textSvg}
         ${bpEl}
       </g>
     `;
@@ -919,8 +1201,9 @@ export class FlowchartRenderer {
   // Render FOR loop block (Loop block: Soft peach hexagon with orange border)
   renderForNode(item, cx, y) {
     const node = item.node;
-    const w = this.NODE_WIDTH;
-    const h = this.NODE_HEIGHT;
+    const box = item.box || this.computeNodeBox(node);
+    const w = box.width;
+    const h = box.height;
     const isActive = this.activeNodeId === node.id;
     const bodyNodes = node.data.body || [];
 
@@ -928,9 +1211,6 @@ export class FlowchartRenderer {
     const pts = `${cx - w / 2},${y + h / 2} ${cx - w / 2 + slant},${y} ${cx + w / 2 - slant},${y} ${cx + w / 2},${y + h / 2} ${cx + w / 2 - slant},${y + h} ${cx - w / 2 + slant},${y + h}`;
     const bodyTopY = y + h + 30;
     const bodyLayout = item.bodyLayout;
-    const dir = node.data.direction === 'dec' ? '-' : '+';
-    const rawForLabel = `${i18n.t('shapeFor')} ${node.data.variable}=${node.data.start}..${node.data.end} (${dir}${node.data.step || 1})`;
-    const forLabel = rawForLabel.length > 26 ? rawForLabel.substring(0, 24) + '...' : rawForLabel;
     const hasBp = this.simulator.hasBreakpoint(node.id);
     const bpX = cx - w / 2 - 14;
     const bpY = y + h / 2;
@@ -939,12 +1219,13 @@ export class FlowchartRenderer {
     const bpEl = hasBp
       ? `<polygon points="${octPts}" fill="#ef4444" stroke="#b91c1c" stroke-width="1" class="bp-dot" data-node-id="${node.id}" />`
       : `<circle cx="${bpX}" cy="${bpY}" r="4" fill="transparent" class="bp-dot-hover" data-node-id="${node.id}" />`;
+    const textSvg = this.renderMultilineText(box.lines, cx, y + h / 2, box.fontSize, box.lineHeight, isActive ? '#ffffff' : '#7c2d12');
 
     let out = `
       <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${node.id}">
         ${isActive ? `<polygon points="${pts}" fill="none" stroke="#f59e0b" stroke-width="4" filter="url(#glow)" />` : ''}
         <polygon points="${pts}" fill="${isActive ? '#0f766e' : '#ffedd5'}" stroke="${isActive ? '#115e59' : '#ea580c'}" stroke-width="1.6" filter="url(#shadow)" />
-        <text x="${cx}" y="${y + h / 2 + 4.5}" text-anchor="middle" fill="${isActive ? '#ffffff' : '#7c2d12'}" font-size="11.5" font-weight="600" font-family="system-ui, -apple-system, sans-serif" pointer-events="none">${this.escapeXml(forLabel)}</text>
+        ${textSvg}
         ${bpEl}
       </g>
     `;
@@ -990,8 +1271,9 @@ export class FlowchartRenderer {
   // Render DO-WHILE loop block (Loop block: Soft peach hexagon at bottom)
   renderDoNode(item, cx, y) {
     const node = item.node;
-    const w = this.NODE_WIDTH;
-    const h = this.NODE_HEIGHT;
+    const box = item.box || this.computeNodeBox(node);
+    const w = box.width;
+    const h = box.height;
     const isActive = this.activeNodeId === node.id;
     const bodyNodes = node.data.body || [];
 
@@ -1036,14 +1318,13 @@ export class FlowchartRenderer {
     const bpEl = hasBp
       ? `<polygon points="${octPts}" fill="#ef4444" stroke="#b91c1c" stroke-width="1" class="bp-dot" data-node-id="${node.id}" />`
       : `<circle cx="${bpX}" cy="${bpY}" r="4" fill="transparent" class="bp-dot-hover" data-node-id="${node.id}" />`;
-    const rawDoLabel = `${i18n.t('shapeDo')} ${node.data.condition || ''}`.trim();
-    const doLabel = rawDoLabel.length > 24 ? rawDoLabel.substring(0, 22) + '...' : rawDoLabel;
+    const textSvg = this.renderMultilineText(box.lines, cx, condY + h / 2, box.fontSize, box.lineHeight, isActive ? '#ffffff' : '#7c2d12');
 
     out += `
       <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${node.id}">
         ${isActive ? `<polygon points="${pts}" fill="none" stroke="#f59e0b" stroke-width="4" filter="url(#glow)" />` : ''}
         <polygon points="${pts}" fill="${isActive ? '#0f766e' : '#ffedd5'}" stroke="${isActive ? '#115e59' : '#ea580c'}" stroke-width="1.6" filter="url(#shadow)" />
-        <text x="${cx}" y="${condY + h / 2 + 4.5}" text-anchor="middle" fill="${isActive ? '#ffffff' : '#7c2d12'}" font-size="12" font-weight="600" font-family="system-ui, -apple-system, sans-serif" pointer-events="none">${this.escapeXml(doLabel)}</text>
+        ${textSvg}
         ${bpEl}
       </g>
     `;

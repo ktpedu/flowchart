@@ -635,5 +635,76 @@ await asyncTest('Instant mode (speed = 0): batches 5,000 outputs rapidly & clear
   assert.equal(stepLastHighlight, null, `Expected highlight cleared (null) after step finish, got ${stepLastHighlight}`);
 });
 
+await asyncTest('Runtime error (division by zero) preserves highlight on offending node in all modes', async () => {
+  const divZeroProg = {
+    id: 'root', name: 'Main',
+    nodes: [
+      { id: 's', type: 'start', data: {} },
+      { id: 'd1', type: 'declare', data: { name: 'i, num', varType: 'Integer', isArray: false } },
+      { id: 'a0', type: 'assign', data: { variable: 'num', expression: '12' } },
+      { id: 'f1', type: 'for', data: { variable: 'i', start: '1', end: '5', step: '1', direction: 'inc', body: [
+        { id: 'out_div', type: 'output', data: { expression: 'num / (i - 3)', newline: true } }
+      ] } },
+      { id: 'e', type: 'end', data: {} }
+    ],
+    functions: []
+  };
+
+  // 1. Instant mode (speed = 0)
+  {
+    const m = new FlowchartModel();
+    m.loadJSON(divZeroProg);
+    const sim = new Simulator(m);
+    sim.setSpeed(0);
+    let lastHighlight = null;
+    let errNodeId = null;
+    sim.onNodeHighlight = (id) => { lastHighlight = id; };
+    sim.onError = (_msg, nid) => { errNodeId = nid; };
+    await new Promise((resolve) => {
+      sim.onStatusChange = (st) => { if (st === 'error' || st === 'finished') resolve(); };
+      sim.start(true);
+    });
+    assert.equal(sim.status, 'error');
+    assert.equal(errNodeId, 'out_div');
+    assert.equal(lastHighlight, 'out_div', `Instant mode cleared error highlight: got ${lastHighlight}`);
+  }
+
+  // 2. Normal mode (speed > 0)
+  {
+    const m = new FlowchartModel();
+    m.loadJSON(divZeroProg);
+    const sim = new Simulator(m);
+    sim.setSpeed(5);
+    let lastHighlight = null;
+    let errNodeId = null;
+    sim.onNodeHighlight = (id) => { lastHighlight = id; };
+    sim.onError = (_msg, nid) => { errNodeId = nid; };
+    await new Promise((resolve) => {
+      sim.onStatusChange = (st) => { if (st === 'error' || st === 'finished') resolve(); };
+      sim.start(true);
+    });
+    assert.equal(sim.status, 'error');
+    assert.equal(errNodeId, 'out_div');
+    assert.equal(lastHighlight, 'out_div', `Normal mode cleared error highlight: got ${lastHighlight}`);
+  }
+
+  // 3. Step mode
+  {
+    const m = new FlowchartModel();
+    m.loadJSON(divZeroProg);
+    const sim = new Simulator(m);
+    let lastHighlight = null;
+    let errNodeId = null;
+    sim.onNodeHighlight = (id) => { lastHighlight = id; };
+    sim.onError = (_msg, nid) => { errNodeId = nid; };
+    sim.start(false);
+    let g = 0;
+    while (sim.status === 'paused' && g++ < 40) sim.step();
+    assert.equal(sim.status, 'error');
+    assert.equal(errNodeId, 'out_div');
+    assert.equal(lastHighlight, 'out_div', `Step mode cleared error highlight: got ${lastHighlight}`);
+  }
+});
+
 console.log(`\nTest Summary: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

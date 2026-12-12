@@ -785,6 +785,8 @@ export class Simulator {
         const hasMore = this.executeOneStep();
         executed++;
 
+        if (this.status === 'error') return; // Keep the error node highlighted
+
         if (!hasMore || this.status === 'finished') {
           this.currentNodeId = null;
           this._flushBatchUi(null);
@@ -822,6 +824,7 @@ export class Simulator {
     }
 
     const hasMore = this.executeOneStep();
+    if (this.status === 'error') return; // Keep the error node highlighted
     if (!hasMore || this.status === 'finished') {
       this.currentNodeId = null;
       if (this.status === 'running') {
@@ -855,9 +858,10 @@ export class Simulator {
 
     this.setStatus('paused');
     const hasMore = this.executeOneStep();
+    if (this.status === 'error') return; // Keep the error node highlighted
     if (!hasMore || this.status === 'finished') {
       this.currentNodeId = null;
-      if (this.status !== 'error' && this.status !== 'finished') {
+      if (this.status !== 'finished') {
         this.setStatus('finished');
       }
       this.onNodeHighlight(null);
@@ -1477,8 +1481,10 @@ export class Simulator {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    this._flushBatchUi(nodeId || this.currentNodeId);
+    const errNodeId = nodeId || this.currentNodeId;
+    this.currentNodeId = errNodeId;
+    this._flushBatchUi(errNodeId);
     this.setStatus('error');
-    this.onError(msg, nodeId || this.currentNodeId);
+    this.onError(msg, errNodeId);
   }
 }

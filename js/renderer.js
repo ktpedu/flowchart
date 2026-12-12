@@ -189,6 +189,31 @@ export class FlowchartRenderer {
       }
     });
 
+    // Keyboard accessibility for focused flowchart nodes & insert connectors
+    this.svg.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const nodeEl = e.target.closest('.interactive-node');
+      if (nodeEl) {
+        e.preventDefault();
+        const nodeId = nodeEl.getAttribute('data-node-id');
+        if (nodeId) this.onNodeClick(nodeId);
+        return;
+      }
+      const insertBtn = e.target.closest('.insert-btn');
+      if (insertBtn) {
+        e.preventDefault();
+        const dataJson = insertBtn.getAttribute('data-insert');
+        if (dataJson) {
+          try {
+            const insertInfo = JSON.parse(decodeURIComponent(dataJson));
+            this.onAddClick(insertInfo);
+          } catch (err) {
+            console.error('Error parsing insertInfo', err);
+          }
+        }
+      }
+    });
+
     this.svg.style.cursor = 'grab';
   }
 
@@ -239,14 +264,23 @@ export class FlowchartRenderer {
     this.applyTransform();
   }
 
+  escapeSelector(val) {
+    const str = String(val ?? '');
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      return CSS.escape(str);
+    }
+    return str.replace(/([!"#$%&'()*+,./:;<=>?@[\\\]^`{|}~])/g, '\\$1');
+  }
+
   setActiveNode(nodeId) {
     this.activeNodeId = nodeId;
-    // Fast update without re-layout
-    const prev = this.svg.querySelectorAll('.node-active');
-    prev.forEach(el => el.classList.remove('node-active'));
+    // Fast update without re-layout; remove any lingering active classes or legacy halos
+    this.svg.querySelectorAll('.node-active').forEach(el => el.classList.remove('node-active'));
+    this.svg.querySelectorAll('.node-active-halo').forEach(el => el.remove());
 
     if (nodeId) {
-      const activeEl = this.svg.querySelector(`[data-node-id="${nodeId}"]`);
+      const safeId = this.escapeSelector(nodeId);
+      const activeEl = this.svg.querySelector(`.interactive-node[data-node-id="${safeId}"]`);
       if (activeEl) {
         activeEl.classList.add('node-active');
       }
@@ -806,33 +840,32 @@ export class FlowchartRenderer {
     switch (node.type) {
       case 'start': {
         // Terminal Start: Modern soft indigo pill (shows Main / เริ่มต้น or custom function signature)
-        shapeSvg = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(h / 2, 22)}" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.8" filter="url(#shadow)" />`;
+        shapeSvg = `<rect class="node-shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(h / 2, 22)}" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.8" filter="url(#shadow)" />`;
         textColor = '#1e1b4b';
         break;
       }
 
       case 'end':
         // Terminal Stop: Modern soft indigo pill
-        shapeSvg = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(h / 2, 22)}" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.8" filter="url(#shadow)" />`;
+        shapeSvg = `<rect class="node-shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="${Math.min(h / 2, 22)}" fill="#eef2ff" stroke="#4f46e5" stroke-width="1.8" filter="url(#shadow)" />`;
         textColor = '#1e1b4b';
         break;
 
       case 'declare': {
         // ISO 5807 Internal Storage symbol (Declare): rectangle with top horizontal line and left vertical line
-        const lineStroke = isActive ? '#5eead4' : '#ca8a04';
         shapeSvg = `
-          <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="0" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />
-          <line x1="${x}" y1="${y + 9}" x2="${x + w}" y2="${y + 9}" stroke="${lineStroke}" stroke-width="1.4" />
-          <line x1="${x + 12}" y1="${y}" x2="${x + 12}" y2="${y + h}" stroke="${lineStroke}" stroke-width="1.4" />
+          <rect class="node-shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="0" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.6" filter="url(#shadow)" />
+          <line x1="${x}" y1="${y + 9}" x2="${x + w}" y2="${y + 9}" stroke="#ca8a04" stroke-width="1.4" />
+          <line x1="${x + 12}" y1="${y}" x2="${x + 12}" y2="${y + h}" stroke="#ca8a04" stroke-width="1.4" />
         `;
-        textColor = isActive ? '#ffffff' : '#422006';
+        textColor = '#422006';
         break;
       }
 
       case 'assign': {
         // ISO 5807 Process symbol (Assign): sharp 90-degree rectangle
-        shapeSvg = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="0" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />`;
-        textColor = isActive ? '#ffffff' : '#422006';
+        shapeSvg = `<rect class="node-shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="0" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.6" filter="url(#shadow)" />`;
+        textColor = '#422006';
         break;
       }
 
@@ -840,8 +873,8 @@ export class FlowchartRenderer {
         // Standard Input parallelogram: Modern sky blue
         const slant = 14;
         const points = `${x + slant},${y} ${x + w},${y} ${x + w - slant},${y + h} ${x},${y + h}`;
-        shapeSvg = `<polygon points="${points}" fill="${isActive ? '#0f766e' : '#e0f2fe'}" stroke="${isActive ? '#115e59' : '#0284c7'}" stroke-width="${isActive ? 2 : 1.6}" filter="url(#shadow)" />`;
-        textColor = isActive ? '#ffffff' : '#0c4a6e';
+        shapeSvg = `<polygon class="node-shape" points="${points}" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.6" filter="url(#shadow)" />`;
+        textColor = '#0c4a6e';
         break;
       }
 
@@ -849,21 +882,21 @@ export class FlowchartRenderer {
         // Standard Output parallelogram: Modern emerald mint
         const slant = 14;
         const points = `${x + slant},${y} ${x + w},${y} ${x + w - slant},${y + h} ${x},${y + h}`;
-        shapeSvg = `<polygon points="${points}" fill="${isActive ? '#0f766e' : '#d1fae5'}" stroke="${isActive ? '#115e59' : '#059669'}" stroke-width="${isActive ? 2 : 1.6}" filter="url(#shadow)" />`;
-        textColor = isActive ? '#ffffff' : '#064e3b';
+        shapeSvg = `<polygon class="node-shape" points="${points}" fill="#d1fae5" stroke="#059669" stroke-width="1.6" filter="url(#shadow)" />`;
+        textColor = '#064e3b';
         break;
       }
 
       case 'comment':
         // Comment note: Sharp 90-degree dashed rectangle
-        shapeSvg = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="0" fill="#f8fafc" stroke="#64748b" stroke-width="1.4" stroke-dasharray="5,3" filter="url(#shadow)" />`;
+        shapeSvg = `<rect class="node-shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="0" fill="#f8fafc" stroke="#64748b" stroke-width="1.4" stroke-dasharray="5,3" filter="url(#shadow)" />`;
         textColor = '#334155';
         break;
 
       case 'call':
         // Subroutine Call: Sharp 90-degree violet rectangle with double vertical side bars
         shapeSvg = `
-          <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="0" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.6" filter="url(#shadow)" />
+          <rect class="node-shape" x="${x}" y="${y}" width="${w}" height="${h}" rx="0" fill="#f3e8ff" stroke="#7c3aed" stroke-width="1.6" filter="url(#shadow)" />
           <line x1="${x + 12}" y1="${y}" x2="${x + 12}" y2="${y + h}" stroke="#7c3aed" stroke-width="1.4" />
           <line x1="${x + w - 12}" y1="${y}" x2="${x + w - 12}" y2="${y + h}" stroke="#7c3aed" stroke-width="1.4" />
         `;
@@ -874,8 +907,8 @@ export class FlowchartRenderer {
       case 'forward': {
         // Chevron arrow pointing right
         const pts = `${x},${y} ${x + w - 16},${y} ${x + w},${y + h / 2} ${x + w - 16},${y + h} ${x},${y + h} ${x + 14},${y + h / 2}`;
-        shapeSvg = `<polygon points="${pts}" fill="${isActive ? '#0f766e' : '#d1fae5'}" stroke="${isActive ? '#115e59' : '#059669'}" stroke-width="1.6" filter="url(#shadow)" />`;
-        textColor = isActive ? '#ffffff' : '#064e3b';
+        shapeSvg = `<polygon class="node-shape" points="${pts}" fill="#d1fae5" stroke="#059669" stroke-width="1.6" filter="url(#shadow)" />`;
+        textColor = '#064e3b';
         break;
       }
 
@@ -884,43 +917,41 @@ export class FlowchartRenderer {
         const aw = 20;
         const inset = 6;
         const pts = `${x},${y + h / 2} ${x + aw},${y} ${x + aw},${y + inset} ${x + w - aw},${y + inset} ${x + w - aw},${y} ${x + w},${y + h / 2} ${x + w - aw},${y + h} ${x + w - aw},${y + h - inset} ${x + aw},${y + h - inset} ${x + aw},${y + h}`;
-        shapeSvg = `<polygon points="${pts}" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />`;
-        textColor = isActive ? '#ffffff' : '#422006';
+        shapeSvg = `<polygon class="node-shape" points="${pts}" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.6" filter="url(#shadow)" />`;
+        textColor = '#422006';
         break;
       }
 
       case 'clear': {
         // Rectangle with pointed tab on the right + divider line
         const tabX = x + w - 16;
-        const strokeCol = isActive ? '#115e59' : '#059669';
         const pts = `${x},${y} ${tabX},${y} ${x + w},${y + 10} ${x + w},${y + h - 10} ${tabX},${y + h} ${x},${y + h}`;
         shapeSvg = `
-          <polygon points="${pts}" fill="${isActive ? '#0f766e' : '#d1fae5'}" stroke="${strokeCol}" stroke-width="1.6" filter="url(#shadow)" />
-          <line x1="${tabX}" y1="${y}" x2="${tabX}" y2="${y + h}" stroke="${isActive ? '#5eead4' : '#059669'}" stroke-width="1.4" />
+          <polygon class="node-shape" points="${pts}" fill="#d1fae5" stroke="#059669" stroke-width="1.6" filter="url(#shadow)" />
+          <line x1="${tabX}" y1="${y}" x2="${tabX}" y2="${y + h}" stroke="#059669" stroke-width="1.4" />
         `;
-        textColor = isActive ? '#ffffff' : '#064e3b';
+        textColor = '#064e3b';
         break;
       }
 
       case 'home': {
         // House pentagon (pitched roof at top)
         const pts = `${x + w / 2},${y} ${x + w},${y + 12} ${x + w},${y + h} ${x},${y + h} ${x},${y + 12}`;
-        shapeSvg = `<polygon points="${pts}" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />`;
-        textColor = isActive ? '#ffffff' : '#422006';
+        shapeSvg = `<polygon class="node-shape" points="${pts}" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.6" filter="url(#shadow)" />`;
+        textColor = '#422006';
         break;
       }
 
       case 'pen': {
         // Pencil shape pointing right with left bar & collar bar
         const tipX = x + w - 16;
-        const lineCol = isActive ? '#5eead4' : '#ca8a04';
         const pts = `${x},${y} ${tipX},${y} ${x + w},${y + h / 2} ${tipX},${y + h} ${x},${y + h}`;
         shapeSvg = `
-          <polygon points="${pts}" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />
-          <line x1="${x + 12}" y1="${y}" x2="${x + 12}" y2="${y + h}" stroke="${lineCol}" stroke-width="1.4" />
-          <line x1="${tipX}" y1="${y}" x2="${tipX}" y2="${y + h}" stroke="${lineCol}" stroke-width="1.4" />
+          <polygon class="node-shape" points="${pts}" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.6" filter="url(#shadow)" />
+          <line x1="${x + 12}" y1="${y}" x2="${x + 12}" y2="${y + h}" stroke="#ca8a04" stroke-width="1.4" />
+          <line x1="${tipX}" y1="${y}" x2="${tipX}" y2="${y + h}" stroke="#ca8a04" stroke-width="1.4" />
         `;
-        textColor = isActive ? '#ffffff' : '#422006';
+        textColor = '#422006';
         break;
       }
 
@@ -930,8 +961,8 @@ export class FlowchartRenderer {
         const rx = Math.min(h / 2, 22);
         const midY = y + h / 2;
         const d = `M ${x + rx} ${y} L ${x + w} ${y} Q ${x + w - 16} ${midY} ${x + w} ${y + h} L ${x + rx} ${y + h} Q ${x} ${y + h} ${x} ${midY} Q ${x} ${y} ${x + rx} ${y} Z`;
-        shapeSvg = `<path d="${d}" fill="${isActive ? '#0f766e' : '#e0f2fe'}" stroke="${isActive ? '#115e59' : '#0284c7'}" stroke-width="1.6" filter="url(#shadow)" />`;
-        textColor = isActive ? '#ffffff' : '#0c4a6e';
+        shapeSvg = `<path class="node-shape" d="${d}" fill="#e0f2fe" stroke="#0284c7" stroke-width="1.6" filter="url(#shadow)" />`;
+        textColor = '#0c4a6e';
         break;
       }
 
@@ -940,8 +971,8 @@ export class FlowchartRenderer {
         const rx = Math.min(h / 2, 22);
         const midY = y + h / 2;
         const d = `M ${x + rx} ${y} L ${x + w} ${y} Q ${x + w - 16} ${midY} ${x + w} ${y + h} L ${x + rx} ${y + h} Q ${x} ${y + h} ${x} ${midY} Q ${x} ${y} ${x + rx} ${y} Z`;
-        shapeSvg = `<path d="${d}" fill="${isActive ? '#0f766e' : '#d1fae5'}" stroke="${isActive ? '#115e59' : '#059669'}" stroke-width="1.6" filter="url(#shadow)" />`;
-        textColor = isActive ? '#ffffff' : '#064e3b';
+        shapeSvg = `<path class="node-shape" d="${d}" fill="#d1fae5" stroke="#059669" stroke-width="1.6" filter="url(#shadow)" />`;
+        textColor = '#064e3b';
         break;
       }
 
@@ -949,13 +980,12 @@ export class FlowchartRenderer {
         // Folded top-left corner + concave right arc (File Open)
         const fold = 14;
         const midY = y + h / 2;
-        const lineCol = isActive ? '#5eead4' : '#ca8a04';
         const d = `M ${x + fold} ${y} L ${x + w} ${y} Q ${x + w - 16} ${midY} ${x + w} ${y + h} L ${x} ${y + h} L ${x} ${y + fold} Z`;
         shapeSvg = `
-          <path d="${d}" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />
-          <path d="M ${x + fold} ${y} L ${x + fold} ${y + fold} L ${x} ${y + fold}" fill="none" stroke="${lineCol}" stroke-width="1.4" />
+          <path class="node-shape" d="${d}" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.6" filter="url(#shadow)" />
+          <path d="M ${x + fold} ${y} L ${x + fold} ${y + fold} L ${x} ${y + fold}" fill="none" stroke="#ca8a04" stroke-width="1.4" />
         `;
-        textColor = isActive ? '#ffffff' : '#422006';
+        textColor = '#422006';
         break;
       }
 
@@ -964,13 +994,12 @@ export class FlowchartRenderer {
         const fold = 14;
         const rx = Math.min(h / 2, 22);
         const midY = y + h / 2;
-        const lineCol = isActive ? '#5eead4' : '#ca8a04';
         const d = `M ${x + rx} ${y} L ${x + w - fold} ${y} L ${x + w} ${y + fold} L ${x + w} ${y + h} L ${x + rx} ${y + h} Q ${x} ${y + h} ${x} ${midY} Q ${x} ${y} ${x + rx} ${y} Z`;
         shapeSvg = `
-          <path d="${d}" fill="${isActive ? '#0f766e' : '#fef9c3'}" stroke="${isActive ? '#115e59' : '#ca8a04'}" stroke-width="1.6" filter="url(#shadow)" />
-          <path d="M ${x + w - fold} ${y} L ${x + w - fold} ${y + fold} L ${x + w} ${y + fold}" fill="none" stroke="${lineCol}" stroke-width="1.4" />
+          <path class="node-shape" d="${d}" fill="#fef9c3" stroke="#ca8a04" stroke-width="1.6" filter="url(#shadow)" />
+          <path d="M ${x + w - fold} ${y} L ${x + w - fold} ${y + fold} L ${x + w} ${y + fold}" fill="none" stroke="#ca8a04" stroke-width="1.4" />
         `;
-        textColor = isActive ? '#ffffff' : '#422006';
+        textColor = '#422006';
         break;
       }
     }
@@ -983,12 +1012,8 @@ export class FlowchartRenderer {
     const octPts = `${bpX - octR + octD},${bpY - octR} ${bpX + octR - octD},${bpY - octR} ${bpX + octR},${bpY - octR + octD} ${bpX + octR},${bpY + octR - octD} ${bpX + octR - octD},${bpY + octR} ${bpX - octR + octD},${bpY + octR} ${bpX - octR},${bpY + octR - octD} ${bpX - octR},${bpY - octR + octD}`;
 
     const bpElement = hasBp
-      ? `<polygon points="${octPts}" fill="#ef4444" stroke="#b91c1c" stroke-width="1" class="bp-dot" data-node-id="${node.id}" />`
-      : `<circle cx="${bpX}" cy="${bpY}" r="4" fill="transparent" class="bp-dot-hover" data-node-id="${node.id}" />`;
-
-    const activeHalo = isActive
-      ? `<rect x="${x - 5}" y="${y - 5}" width="${w + 10}" height="${h + 10}" rx="10" fill="none" stroke="#f59e0b" stroke-width="3.5" filter="url(#glow)" class="node-active-halo" />`
-      : '';
+      ? `<polygon points="${octPts}" fill="#ef4444" stroke="#b91c1c" stroke-width="1" class="bp-dot" data-node-id="${this.escapeXml(node.id)}" />`
+      : `<circle cx="${bpX}" cy="${bpY}" r="4" fill="transparent" class="bp-dot-hover" data-node-id="${this.escapeXml(node.id)}" />`;
 
     let textX = cx;
     let textCenterY = y + h / 2;
@@ -1004,10 +1029,10 @@ export class FlowchartRenderer {
     }
 
     const textSvg = this.renderMultilineText(box.lines, textX, textCenterY, box.fontSize, box.lineHeight, textColor);
+    const ariaLabel = this.escapeXml(box.label || node.type);
 
     return `
-      <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${node.id}">
-        ${activeHalo}
+      <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${this.escapeXml(node.id)}" tabindex="0" role="button" aria-label="${ariaLabel}">
         ${shapeSvg}
         ${textSvg}
         ${bpElement}
@@ -1047,24 +1072,24 @@ export class FlowchartRenderer {
     const octD = 2.4;
     const octPts = `${bpX - octR + octD},${bpY - octR} ${bpX + octR - octD},${bpY - octR} ${bpX + octR},${bpY - octR + octD} ${bpX + octR},${bpY + octR - octD} ${bpX + octR - octD},${bpY + octR} ${bpX - octR + octD},${bpY + octR} ${bpX - octR},${bpY + octR - octD} ${bpX - octR},${bpY - octR + octD}`;
 
-    const textSvg = this.renderMultilineText(box.lines, cx, y + halfH, box.fontSize, box.lineHeight, isActive ? '#ffffff' : '#881337');
+    const textSvg = this.renderMultilineText(box.lines, cx, y + halfH, box.fontSize, box.lineHeight, '#881337');
+    const ariaLabel = this.escapeXml(`${i18n.t('shapeIf')} ${box.label}`);
 
     let out = `
-      <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${node.id}">
-        ${isActive ? `<polygon points="${diamondPts}" fill="none" stroke="#f59e0b" stroke-width="4" filter="url(#glow)" />` : ''}
-        <polygon points="${diamondPts}" fill="${isActive ? '#0f766e' : '#ffe4e6'}" stroke="${isActive ? '#115e59' : '#e11d48'}" stroke-width="${isActive ? 2 : 1.6}" filter="url(#shadow)" />
+      <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${this.escapeXml(node.id)}" tabindex="0" role="button" aria-label="${ariaLabel}">
+        <polygon class="node-shape" points="${diamondPts}" fill="#ffe4e6" stroke="#e11d48" stroke-width="1.6" filter="url(#shadow)" />
         ${textSvg}
-        ${hasBp ? `<polygon points="${octPts}" fill="#ef4444" stroke="#b91c1c" stroke-width="1" class="bp-dot" data-node-id="${node.id}" />` : ''}
+        ${hasBp ? `<polygon points="${octPts}" fill="#ef4444" stroke="#b91c1c" stroke-width="1" class="bp-dot" data-node-id="${this.escapeXml(node.id)}" />` : `<circle cx="${bpX}" cy="${bpY}" r="4" fill="transparent" class="bp-dot-hover" data-node-id="${this.escapeXml(node.id)}" />`}
       </g>
     `;
 
-    // Horizontal arms from Diamond to False (Left) and True (Right) with localized labels
+    // Horizontal arms from Diamond to False (Left) and True (Right) with localized labels (theme-aware contrast)
     const exitY = y + halfH;
-    out += `<path d="M ${cx - w / 2} ${exitY} L ${leftBranchX} ${exitY}" fill="none" stroke="#374151" stroke-width="2" />`;
-    out += `<text x="${cx - w / 2 - 22}" y="${exitY - 7}" text-anchor="end" fill="#374151" font-size="12" font-weight="600">${this.escapeXml(i18n.t('branchFalse'))}</text>`;
+    out += `<path class="connector-path" d="M ${cx - w / 2} ${exitY} L ${leftBranchX} ${exitY}" fill="none" stroke="#374151" stroke-width="2" />`;
+    out += `<text class="branch-label" x="${cx - w / 2 - 22}" y="${exitY - 7}" text-anchor="end" font-size="12" font-weight="600">${this.escapeXml(i18n.t('branchFalse'))}</text>`;
 
-    out += `<path d="M ${cx + w / 2} ${exitY} L ${rightBranchX} ${exitY}" fill="none" stroke="#374151" stroke-width="2" />`;
-    out += `<text x="${cx + w / 2 + 22}" y="${exitY - 7}" text-anchor="start" fill="#374151" font-size="12" font-weight="600">${this.escapeXml(i18n.t('branchTrue'))}</text>`;
+    out += `<path class="connector-path" d="M ${cx + w / 2} ${exitY} L ${rightBranchX} ${exitY}" fill="none" stroke="#374151" stroke-width="2" />`;
+    out += `<text class="branch-label" x="${cx + w / 2 + 22}" y="${exitY - 7}" text-anchor="start" font-size="12" font-weight="600">${this.escapeXml(i18n.t('branchTrue'))}</text>`;
 
     // --- False Branch (Left) ---
     if (falseNodes.length > 0) {
@@ -1149,12 +1174,12 @@ export class FlowchartRenderer {
     const bpEl = hasBp
       ? `<polygon points="${octPts}" fill="#ef4444" stroke="#b91c1c" stroke-width="1" class="bp-dot" data-node-id="${node.id}" />`
       : `<circle cx="${bpX}" cy="${bpY}" r="4" fill="transparent" class="bp-dot-hover" data-node-id="${node.id}" />`;
-    const textSvg = this.renderMultilineText(box.lines, cx, y + h / 2, box.fontSize, box.lineHeight, isActive ? '#ffffff' : '#7c2d12');
+    const textSvg = this.renderMultilineText(box.lines, cx, y + h / 2, box.fontSize, box.lineHeight, '#7c2d12');
+    const ariaLabel = this.escapeXml(box.label || 'While');
 
     let out = `
-      <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${node.id}">
-        ${isActive ? `<polygon points="${pts}" fill="none" stroke="#f59e0b" stroke-width="4" filter="url(#glow)" />` : ''}
-        <polygon points="${pts}" fill="${isActive ? '#0f766e' : '#ffedd5'}" stroke="${isActive ? '#115e59' : '#ea580c'}" stroke-width="1.6" filter="url(#shadow)" />
+      <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${this.escapeXml(node.id)}" tabindex="0" role="button" aria-label="${ariaLabel}">
+        <polygon class="node-shape" points="${pts}" fill="#ffedd5" stroke="#ea580c" stroke-width="1.6" filter="url(#shadow)" />
         ${textSvg}
         ${bpEl}
       </g>
@@ -1219,12 +1244,12 @@ export class FlowchartRenderer {
     const bpEl = hasBp
       ? `<polygon points="${octPts}" fill="#ef4444" stroke="#b91c1c" stroke-width="1" class="bp-dot" data-node-id="${node.id}" />`
       : `<circle cx="${bpX}" cy="${bpY}" r="4" fill="transparent" class="bp-dot-hover" data-node-id="${node.id}" />`;
-    const textSvg = this.renderMultilineText(box.lines, cx, y + h / 2, box.fontSize, box.lineHeight, isActive ? '#ffffff' : '#7c2d12');
+    const textSvg = this.renderMultilineText(box.lines, cx, y + h / 2, box.fontSize, box.lineHeight, '#7c2d12');
+    const ariaLabel = this.escapeXml(box.label || 'While');
 
     let out = `
-      <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${node.id}">
-        ${isActive ? `<polygon points="${pts}" fill="none" stroke="#f59e0b" stroke-width="4" filter="url(#glow)" />` : ''}
-        <polygon points="${pts}" fill="${isActive ? '#0f766e' : '#ffedd5'}" stroke="${isActive ? '#115e59' : '#ea580c'}" stroke-width="1.6" filter="url(#shadow)" />
+      <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${this.escapeXml(node.id)}" tabindex="0" role="button" aria-label="${ariaLabel}">
+        <polygon class="node-shape" points="${pts}" fill="#ffedd5" stroke="#ea580c" stroke-width="1.6" filter="url(#shadow)" />
         ${textSvg}
         ${bpEl}
       </g>
@@ -1318,12 +1343,12 @@ export class FlowchartRenderer {
     const bpEl = hasBp
       ? `<polygon points="${octPts}" fill="#ef4444" stroke="#b91c1c" stroke-width="1" class="bp-dot" data-node-id="${node.id}" />`
       : `<circle cx="${bpX}" cy="${bpY}" r="4" fill="transparent" class="bp-dot-hover" data-node-id="${node.id}" />`;
-    const textSvg = this.renderMultilineText(box.lines, cx, condY + h / 2, box.fontSize, box.lineHeight, isActive ? '#ffffff' : '#7c2d12');
+    const textSvg = this.renderMultilineText(box.lines, cx, condY + h / 2, box.fontSize, box.lineHeight, '#7c2d12');
+    const ariaLabel = this.escapeXml(box.label || 'Do-While');
 
     out += `
-      <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${node.id}">
-        ${isActive ? `<polygon points="${pts}" fill="none" stroke="#f59e0b" stroke-width="4" filter="url(#glow)" />` : ''}
-        <polygon points="${pts}" fill="${isActive ? '#0f766e' : '#ffedd5'}" stroke="${isActive ? '#115e59' : '#ea580c'}" stroke-width="1.6" filter="url(#shadow)" />
+      <g class="interactive-node ${isActive ? 'node-active' : ''}" data-node-id="${this.escapeXml(node.id)}" tabindex="0" role="button" aria-label="${ariaLabel}">
+        <polygon class="node-shape" points="${pts}" fill="#ffedd5" stroke="#ea580c" stroke-width="1.6" filter="url(#shadow)" />
         ${textSvg}
         ${bpEl}
       </g>
@@ -1351,9 +1376,24 @@ export class FlowchartRenderer {
       .replace(/'/g, '&apos;');
   }
 
+  _prepareExportClone() {
+    const svgClone = this.svg.cloneNode(true);
+    // Ensure exported SVG/PNG (always on white background) has crisp dark text/lines regardless of active theme
+    svgClone.querySelectorAll('.branch-label').forEach(el => {
+      el.setAttribute('fill', '#334155');
+    });
+    svgClone.querySelectorAll('.connector-path').forEach(el => {
+      el.setAttribute('stroke', '#374151');
+    });
+    svgClone.querySelectorAll('.node-active').forEach(el => {
+      el.classList.remove('node-active');
+    });
+    return svgClone;
+  }
+
   // Export clean standalone vector SVG string
   exportToSVG() {
-    const svgClone = this.svg.cloneNode(true);
+    const svgClone = this._prepareExportClone();
     const bbox = this.lastLayoutBox || { width: 600, height: 800 };
     const width = Math.ceil(bbox.width + 80);
     const height = Math.ceil(bbox.height + 80);
@@ -1381,7 +1421,7 @@ export class FlowchartRenderer {
   exportToPNG(scale = 2) {
     return new Promise((resolve, reject) => {
       try {
-        const svgClone = this.svg.cloneNode(true);
+        const svgClone = this._prepareExportClone();
         const bbox = this.lastLayoutBox || { width: 600, height: 800 };
         const width = bbox.width + 80;
         const height = bbox.height + 80;

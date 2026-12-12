@@ -28,6 +28,8 @@
   --console-prompt: #38bdf8;
   --console-input: #4ade80;
   --console-error: #f87171;
+  --branch-label-color: #e2e8f0;
+  --connector-color: #94a3b8;
 
   --sidebar-width: 380px;
   --header-height: 56px;
@@ -57,6 +59,8 @@
   
   --console-bg: #1e293b;
   --console-text: #f8fafc;
+  --branch-label-color: #334155;
+  --connector-color: #374151;
 }
 
 * {
@@ -383,20 +387,54 @@ html, body {
   fill: #ef4444;
 }
 
+.interactive-node:focus-visible {
+  outline: none;
+}
+
+.interactive-node:focus-visible > .node-shape {
+  stroke: var(--accent-blue);
+  stroke-width: 3px;
+  filter: drop-shadow(0 0 6px rgba(59, 130, 246, 0.7));
+}
+
+.branch-label {
+  fill: var(--branch-label-color);
+}
+
+.connector-path {
+  stroke: var(--connector-color);
+}
+
+[data-theme="dark"] .connector-arrow-line[stroke="#374151"] {
+  stroke: var(--connector-color);
+}
+
+.speed-mode-badge {
+  font-size: 13px;
+  min-width: 14px;
+  text-align: center;
+  line-height: 1;
+}
+
 /* Active Node Execution Highlight Animation */
 .node-active {
   animation: pulse-active 1.2s infinite ease-in-out;
 }
 
+.node-active > .node-shape {
+  stroke: #f59e0b;
+  stroke-width: 3px;
+}
+
 @keyframes pulse-active {
   0% {
-    filter: drop-shadow(0 0 6px #f59e0b) brightness(1.2);
+    filter: drop-shadow(0 0 6px #f59e0b) brightness(1.06);
   }
   50% {
-    filter: drop-shadow(0 0 16px #f59e0b) brightness(1.35);
+    filter: drop-shadow(0 0 14px #f59e0b) brightness(1.12);
   }
   100% {
-    filter: drop-shadow(0 0 6px #f59e0b) brightness(1.2);
+    filter: drop-shadow(0 0 6px #f59e0b) brightness(1.06);
   }
 }
 
@@ -862,13 +900,15 @@ html, body {
   justify-content: center;
   z-index: 100;
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
-  transition: opacity 0.2s ease;
+  transition: opacity 0.2s ease, visibility 0.2s ease;
   padding: 16px;
 }
 
 .modal-overlay.active {
   opacity: 1;
+  visibility: visible;
   pointer-events: auto;
 }
 
@@ -1105,15 +1145,17 @@ html, body {
   color: var(--accent-blue);
 }
 
-/* Toast Notifications (Normal - bottom-right) */
+/* Toast Notifications (Top-center below navbar so it never covers console input or zoom controls) */
 .toast {
   position: fixed;
-  bottom: 24px;
-  right: 24px;
+  top: calc(var(--header-height) + 12px);
+  left: 50%;
+  bottom: auto;
+  right: auto;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-left: 4px solid var(--accent-blue);
-  padding: 12px 18px;
+  padding: 10px 18px;
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
   font-size: 13px;
@@ -1122,13 +1164,14 @@ html, body {
   align-items: center;
   gap: 10px;
   pointer-events: none;
-  transform: translateY(100px);
+  max-width: calc(100vw - 32px);
+  transform: translate(-50%, -24px);
   opacity: 0;
   transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.25s ease;
 }
 
 .toast.show {
-  transform: translateY(0);
+  transform: translate(-50%, 0);
   opacity: 1;
 }
 
@@ -2509,9 +2552,10 @@ html, body {
   }
 
   .toast {
-    bottom: calc(var(--bottom-bar-height) + 12px + env(safe-area-inset-bottom, 0px));
-    left: 14px;
-    right: 14px;
+    top: calc(var(--header-height) + 10px);
+    left: 50%;
+    right: auto;
+    bottom: auto;
     justify-content: center;
   }
 

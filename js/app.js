@@ -268,14 +268,23 @@ class App {
       this.updateWatchTable();
     });
 
-    // Speed Slider
+    // Speed Slider (far right = 0ms Instant/Turbo batch mode)
     if (speedSlider) {
-      speedSlider.addEventListener('input', (e) => {
-        // Map slider (50 - 1200) inverted: right is faster
-        const val = parseInt(e.target.value, 10);
-        const delay = 1250 - val;
+      const speedBadge = document.getElementById('speed-mode-badge');
+      const applySpeed = () => {
+        const val = parseInt(speedSlider.value, 10);
+        const maxVal = parseInt(speedSlider.max, 10) || 1250;
+        const delay = Math.max(0, maxVal - val);
         this.simulator.setSpeed(delay);
-      });
+        if (speedBadge) {
+          speedBadge.textContent = delay === 0 ? '⚡' : '';
+          speedBadge.title = delay === 0
+            ? (i18n.currentLang === 'th' ? 'โหมดรันทันที (เร็วสุด)' : 'Instant execution mode')
+            : '';
+        }
+      };
+      applySpeed();
+      speedSlider.addEventListener('input', applySpeed);
     }
 
     // Zoom Controls
@@ -382,7 +391,8 @@ class App {
             this.renderer.fitToScreen();
             this.showToast(i18n.t('importedSuccess'));
           } else {
-            this.showToast(i18n.t('importError'), true);
+            const detail = this.model.lastLoadError ? ` (${this.model.lastLoadError})` : '';
+            this.showToast(`${i18n.t('importError')}${detail}`, true);
           }
         } catch (err) {
           this.showToast(i18n.t('importError'), true);
@@ -768,11 +778,18 @@ class App {
 
   openModal(modalId) {
     const modal = document.getElementById(modalId);
-    if (modal) modal.classList.add('active');
+    if (!modal) return;
+    modal.inert = false;
+    modal.removeAttribute('aria-hidden');
+    modal.classList.add('active');
   }
 
   closeAllModals() {
-    document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('active'));
+    document.querySelectorAll('.modal-overlay').forEach(m => {
+      m.classList.remove('active');
+      m.inert = true;
+      m.setAttribute('aria-hidden', 'true');
+    });
     this.pendingInsertInfo = null;
     this.editingNodeId = null;
   }
@@ -1208,10 +1225,14 @@ class App {
       btnCancel.textContent = isTh ? 'ยกเลิก' : 'Cancel';
       msgEl.textContent = message;
 
+      modal.inert = false;
+      modal.removeAttribute('aria-hidden');
       modal.classList.add('active');
 
       const cleanup = (result) => {
         modal.classList.remove('active');
+        modal.inert = true;
+        modal.setAttribute('aria-hidden', 'true');
         btnOk.removeEventListener('click', onOk);
         btnCancel.removeEventListener('click', onCancel);
         btnClose.removeEventListener('click', onCancel);
@@ -1699,7 +1720,10 @@ class App {
     if (!codeDisplay) return;
     codeDisplay.querySelectorAll('.fg-code-row-active').forEach(el => el.classList.remove('fg-code-row-active'));
     if (!nodeId) return;
-    const rows = codeDisplay.querySelectorAll(`.fg-code-row[data-node-id="${nodeId}"]`);
+    const safeId = (typeof CSS !== 'undefined' && typeof CSS.escape === 'function')
+      ? CSS.escape(String(nodeId))
+      : String(nodeId).replace(/([!"#$%&'()*+,./:;<=>?@[\\\]^`{|}~])/g, '\\$1');
+    const rows = codeDisplay.querySelectorAll(`.fg-code-row[data-node-id="${safeId}"]`);
     rows.forEach((row, idx) => {
       row.classList.add('fg-code-row-active');
       if (idx === 0) {
@@ -1947,13 +1971,28 @@ class App {
       }
     };
 
-    syncIcons(document.documentElement.getAttribute('data-theme') || 'light');
+    let savedTheme = null;
+    try {
+      savedTheme = localStorage.getItem('flowchart_sim_theme') || localStorage.getItem('theme');
+    } catch (e) {
+      console.warn('Could not read theme from localStorage', e);
+    }
+    const initialTheme = (savedTheme === 'dark' || savedTheme === 'light')
+      ? savedTheme
+      : (document.documentElement.getAttribute('data-theme') || 'light');
+    document.documentElement.setAttribute('data-theme', initialTheme);
+    syncIcons(initialTheme);
 
     btnTheme.addEventListener('click', () => {
       const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
       const nextTheme = currentTheme === 'dark' ? 'light' : 'dark';
       document.documentElement.setAttribute('data-theme', nextTheme);
       syncIcons(nextTheme);
+      try {
+        localStorage.setItem('flowchart_sim_theme', nextTheme);
+      } catch (e) {
+        console.warn('Could not save theme to localStorage', e);
+      }
     });
   }
 
@@ -2042,6 +2081,8 @@ class App {
       hintEl.textContent = hint;
     }
 
+    modal.inert = false;
+    modal.removeAttribute('aria-hidden');
     modal.classList.add('active');
     if (okBtn) {
       setTimeout(() => okBtn.focus(), 60);

@@ -11,6 +11,7 @@ import { Evaluator } from '../js/evaluator.js';
 import { FlowchartModel } from '../js/model.js';
 import { Simulator } from '../js/simulator.js';
 import { CodeGenerator } from '../js/codegen.js';
+import { FlowchartRenderer } from '../js/renderer.js';
 import { examples, getLocalizedProgram } from '../js/examples.js';
 
 let passed = 0;
@@ -370,6 +371,185 @@ test('Regression: Recursive Subroutine & Infinite Recursion protection', () => {
   const r1 = runProgramToCompletion(recProg);
   assert.equal(r1.error, null);
   assert.deepEqual(r1.outputs, ['3', '2', '1']);
+});
+
+async function asyncTest(name, fn) {
+  try {
+    await fn();
+    passed++;
+  } catch (err) {
+    failed++;
+    console.error(`FAIL: ${name}\n  -> ${err.message}`);
+  }
+}
+
+await asyncTest('Instant mode (speed = 0): runs 5,000-step loop rapidly and catches infinite loops fast', async () => {
+  const loopProg = {
+    id: 'root', name: 'Main',
+    nodes: [
+      { id: 's', type: 'start', data: {} },
+      { id: 'd1', type: 'declare', data: { name: 'i, total', varType: 'Integer', isArray: false } },
+      { id: 'a0', type: 'assign', data: { variable: 'total', expression: '0' } },
+      { id: 'f1', type: 'for', data: { variable: 'i', start: '1', end: '2000', step: '1', direction: 'inc', body: [
+        { id: 'a1', type: 'assign', data: { variable: 'total', expression: 'total + i' } }
+      ] } },
+      { id: 'o1', type: 'output', data: { expression: 'total', newline: true } },
+      { id: 'e', type: 'end', data: {} }
+    ],
+    functions: []
+  };
+
+  const model = new FlowchartModel();
+  assert.equal(model.loadJSON(loopProg), true);
+  const sim = new Simulator(model);
+  sim.setSpeed(0);
+  const outputs = [];
+  let error = null;
+  sim.onOutput = (t) => outputs.push(t);
+  sim.onError = (m) => { error = m; };
+
+  const t0 = Date.now();
+  await new Promise((resolve) => {
+    sim.onStatusChange = (st) => {
+      if (st === 'finished' || st === 'error') resolve();
+    };
+    sim.start(true);
+  });
+  const elapsed = Date.now() - t0;
+  assert.equal(error, null);
+  assert.deepEqual(outputs, ['2001000']);
+  assert.ok(elapsed < 1500, `Expected instant mode loop to finish in <1500ms, took ${elapsed}ms`);
+
+  // Infinite loop hits 100,000-step guard quickly (under 3s instead of hours)
+  const infProg = {
+    id: 'root', name: 'Main',
+    nodes: [
+      { id: 's', type: 'start', data: {} },
+      { id: 'd1', type: 'declare', data: { name: 'x', varType: 'Integer', isArray: false } },
+      { id: 'a0', type: 'assign', data: { variable: 'x', expression: '0' } },
+      { id: 'w1', type: 'while', data: { condition: 'true', body: [
+        { id: 'a1', type: 'assign', data: { variable: 'x', expression: 'x + 1' } }
+      ] } },
+      { id: 'e', type: 'end', data: {} }
+    ],
+    functions: []
+  };
+  const m2 = new FlowchartModel();
+  assert.equal(m2.loadJSON(infProg), true);
+  const sim2 = new Simulator(m2);
+  sim2.setSpeed(0);
+  let infErr = null;
+  const t1 = Date.now();
+  await new Promise((resolve) => {
+    sim2.onError = (msg) => { infErr = msg; };
+    sim2.onStatusChange = (st) => {
+      if (st === 'finished' || st === 'error') resolve();
+    };
+    sim2.start(true);
+  });
+  const infElapsed = Date.now() - t1;
+  assert.ok(infErr && infErr.includes('100,000'), `Expected infinite loop guard error, got: ${infErr}`);
+  assert.ok(infElapsed < 3000, `Expected infinite loop guard in <3000ms, took ${infElapsed}ms`);
+});
+
+await asyncTest('Instant mode (speed = 0): pauses accurately at breakpoints', async () => {
+  const prog = {
+    id: 'root', name: 'Main',
+    nodes: [
+      { id: 's', type: 'start', data: {} },
+      { id: 'd1', type: 'declare', data: { name: 'x', varType: 'Integer', isArray: false } },
+      { id: 'a1', type: 'assign', data: { variable: 'x', expression: '10' } },
+      { id: 'a2', type: 'assign', data: { variable: 'x', expression: '20' } },
+      { id: 'e', type: 'end', data: {} }
+    ],
+    functions: []
+  };
+  const model = new FlowchartModel();
+  model.loadJSON(prog);
+  const sim = new Simulator(model);
+  sim.setSpeed(0);
+  sim.toggleBreakpoint('a2');
+
+  await new Promise((resolve) => {
+    sim.onStatusChange = (st) => {
+      if (st === 'paused' || st === 'finished' || st === 'error') resolve();
+    };
+    sim.start(true);
+  });
+  assert.equal(sim.status, 'paused');
+  assert.equal(sim.currentNodeId, 'a2');
+  assert.equal(sim.getVariable('x').value, 10);
+});
+
+test('Model JSON validation: rejects malformed JSON and invalid nodes cleanly', () => {
+  const model = new FlowchartModel();
+  assert.equal(model.loadJSON('not json'), false);
+  assert.equal(model.loadJSON({}), false);
+  assert.equal(model.loadJSON({ nodes: [] }), false);
+  assert.equal(model.loadJSON({ nodes: [{ id: 's', type: 'start', data: {} }, { id: '', type: 'end', data: {} }] }), false);
+  assert.equal(model.loadJSON({ nodes: [{ id: 's', type: 'start', data: {} }, { id: 'x', type: 'unknown_shape', data: {} }] }), false);
+  assert.equal(model.loadJSON({ nodes: [{ id: 's', type: 'start', data: {} }, { id: 'e', type: 'end' }] }), false);
+  assert.equal(model.loadJSON({
+    nodes: [
+      { id: 's', type: 'start', data: {} },
+      { id: 'i1', type: 'if', data: { condition: 'true', trueBranch: [{ id: 'bad', type: 'invalid', data: {} }], falseBranch: [] } },
+      { id: 'e', type: 'end', data: {} }
+    ]
+  }), false);
+  assert.ok(model.lastLoadError && model.lastLoadError.includes('unsupported type'));
+});
+
+test('Renderer: active highlight clears cleanly & escapes special nodeId selectors', () => {
+  const prevWindow = globalThis.window;
+  globalThis.window = { addEventListener() {} };
+  try {
+    const removedHalos = [];
+    const activeNodes = new Set();
+    let lastSelector = null;
+    const fakeEl = {
+      classList: {
+        add(c) { if (c === 'node-active') activeNodes.add('weird'); },
+        remove(c) { if (c === 'node-active') activeNodes.delete('weird'); }
+      }
+    };
+    const fakeSvg = {
+      addEventListener() {},
+      style: {},
+      innerHTML: '',
+      querySelectorAll(sel) {
+        if (sel === '.node-active') return [fakeEl];
+        if (sel === '.node-active-halo') return [{ remove() { removedHalos.push(true); } }];
+        return [];
+      },
+      querySelector(sel) {
+        lastSelector = sel;
+        return fakeEl;
+      }
+    };
+    const model = new FlowchartModel();
+    const sim = new Simulator(model);
+    const renderer = new FlowchartRenderer(fakeSvg, model, sim);
+
+    // Special characters in nodeId must be escaped cleanly without breaking selector
+    renderer.setActiveNode('node"]foo[1]');
+    assert.ok(lastSelector.includes('\\"'), `Expected escaped quote in selector: ${lastSelector}`);
+    assert.equal(removedHalos.length, 1);
+    assert.ok(activeNodes.has('weird'));
+
+    // Clearing active node removes active state cleanly
+    renderer.setActiveNode(null);
+    assert.equal(activeNodes.size, 0);
+
+    // Rendered SVG must include keyboard accessibility attributes & theme-aware branch labels
+    model.loadJSON(getLocalizedProgram(examples[0], 'th'));
+    renderer.render();
+    assert.ok(fakeSvg.innerHTML.includes('tabindex="0"'));
+    assert.ok(fakeSvg.innerHTML.includes('role="button"'));
+    assert.ok(fakeSvg.innerHTML.includes('class="branch-label"'));
+    assert.ok(!fakeSvg.innerHTML.includes('node-active-halo'));
+  } finally {
+    globalThis.window = prevWindow;
+  }
 });
 
 console.log(`\nTest Summary: ${passed} passed, ${failed} failed`);

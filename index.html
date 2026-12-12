@@ -2,7 +2,13 @@
 <html lang="th" data-theme="light">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script>
+    try {
+      const t = localStorage.getItem('flowchart_sim_theme') || localStorage.getItem('theme');
+      if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t);
+    } catch (e) {}
+  </script>
   <title>Flowchart Simulator - โปรแกรมจำลองการทำงานของผังงาน</title>
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="stylesheet" href="style.css">
@@ -29,7 +35,7 @@
       <div class="toolbar-group">
         <button id="btn-run" class="btn btn-primary" data-i18n-title="tipRun" title="รันโปรแกรม (F5)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-          <span data-i18n="run">รัน (F5)</span>
+          <span data-i18n="run">รัน</span><span class="hide-mobile"> (F5)</span>
         </button>
         <button id="btn-step" class="btn btn-blue" data-i18n-title="tipStep" title="ทำงานทีละขั้นตอน (F10)">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
@@ -44,10 +50,11 @@
           <span class="hide-mobile" data-i18n="stop">รีเซ็ต (หยุด)</span>
         </button>
 
-        <!-- Speed Slider -->
+        <!-- Speed Slider (far right = Instant execution mode) -->
         <div class="speed-control hide-tablet">
           <span data-i18n="speed">ความเร็ว:</span>
-          <input type="range" id="speed-slider" class="speed-slider" min="50" max="1200" step="50" value="850">
+          <input type="range" id="speed-slider" class="speed-slider" min="50" max="1250" step="50" value="850">
+          <span id="speed-mode-badge" class="speed-mode-badge" aria-live="polite"></span>
         </div>
       </div>
 
@@ -352,7 +359,7 @@
   <!-- ==========================================================================
        MODAL 1: Add Shape Palette Modal
        ========================================================================== -->
-  <div class="modal-overlay" id="modal-add-shape">
+  <div class="modal-overlay" id="modal-add-shape" inert aria-hidden="true">
     <div class="modal modal-shape-palette" style="max-width: 920px; width: 95%;">
       <div class="modal-header fg-popup-header">
         <h3 class="modal-title" style="font-size: 15px; font-weight: 700;" data-i18n="addShapeTitle">เลือกสัญลักษณ์ที่ต้องการเพิ่ม</h3>
@@ -611,7 +618,7 @@
   <!-- ==========================================================================
        MODAL 2: Shape Properties Dialog
        ========================================================================== -->
-  <div class="modal-overlay" id="modal-edit-node">
+  <div class="modal-overlay" id="modal-edit-node" inert aria-hidden="true">
     <div class="fg-window-dialog" id="fg-edit-dialog">
       <!-- Dialog Header -->
       <div class="fg-win-titlebar">
@@ -654,7 +661,7 @@
   <!-- ==========================================================================
        MODAL 6: New Subroutine / Function Dialog
        ========================================================================== -->
-  <div class="modal-overlay" id="modal-new-function">
+  <div class="modal-overlay" id="modal-new-function" inert aria-hidden="true">
     <div class="fg-window-dialog" style="max-width: 480px;">
       <div class="fg-win-titlebar">
         <span class="fg-win-title" id="new-fn-modal-title" data-i18n="newFunctionTitle">สร้างฟังก์ชันย่อยใหม่ (Subroutine)</span>
@@ -684,7 +691,7 @@
   <!-- ==========================================================================
        MODAL 4: Confirmation Dialog
        ========================================================================== -->
-  <div class="modal-overlay" id="modal-confirm">
+  <div class="modal-overlay" id="modal-confirm" inert aria-hidden="true">
     <div class="fg-window-dialog" style="max-width: 440px;">
       <div class="fg-win-titlebar">
         <span class="fg-win-title" id="confirm-modal-title">Flowchart Simulator</span>
@@ -710,7 +717,7 @@
   <!-- ==========================================================================
        MODAL 3: Presets & Examples Modal
        ========================================================================== -->
-  <div class="modal-overlay" id="modal-presets">
+  <div class="modal-overlay" id="modal-presets" inert aria-hidden="true">
     <div class="modal" style="max-width: 650px;">
       <div class="modal-header">
         <h3 class="modal-title" data-i18n="presets">ตัวอย่างผังงาน (Algorithm Presets)</h3>
@@ -730,7 +737,7 @@
   <!-- ==========================================================================
        MODAL 4: Help Guide Modal
        ========================================================================== -->
-  <div class="modal-overlay" id="modal-help">
+  <div class="modal-overlay" id="modal-help" inert aria-hidden="true">
     <div class="modal" style="max-width: 600px;">
       <div class="modal-header">
         <h3 class="modal-title" data-i18n="helpTitle">คู่มือการใช้งาน</h3>
@@ -772,7 +779,7 @@
   <!-- ==========================================================================
        MODAL 5: Professional Error Alert Dialog
        ========================================================================== -->
-  <div class="modal-overlay error-modal-overlay" id="modal-error" role="alertdialog" aria-modal="true" aria-labelledby="error-modal-title" aria-describedby="error-modal-message">
+  <div class="modal-overlay error-modal-overlay" id="modal-error" role="alertdialog" aria-modal="true" aria-labelledby="error-modal-title" aria-describedby="error-modal-message" inert aria-hidden="true">
     <div class="error-dialog-card">
       <div class="error-dialog-accent"></div>
       <button class="error-dialog-close" data-close-modal data-i18n-title="close" title="ปิด">&times;</button>

@@ -409,19 +409,103 @@ export class FlowchartModel {
     return JSON.stringify(this.program, null, 2);
   }
 
+  static VALID_NODE_TYPES = new Set([
+    'start', 'end', 'declare', 'assign', 'input', 'output',
+    'if', 'while', 'for', 'do', 'comment', 'call',
+    'forward', 'turn', 'clear', 'home', 'pen',
+    'read', 'write', 'open', 'close'
+  ]);
+
+  static validateNodeList(nodes, pathLabel = 'nodes') {
+    if (!Array.isArray(nodes)) {
+      return `Invalid ${pathLabel}: expected an array.`;
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i];
+      if (!node || typeof node !== 'object' || Array.isArray(node)) {
+        return `Invalid node at ${pathLabel}[${i}]: expected an object.`;
+      }
+      if (typeof node.id !== 'string' || !node.id.trim()) {
+        return `Invalid node at ${pathLabel}[${i}]: missing valid "id".`;
+      }
+      if (typeof node.type !== 'string' || !FlowchartModel.VALID_NODE_TYPES.has(node.type)) {
+        return `Invalid node at ${pathLabel}[${i}]: unsupported type "${String(node.type)}".`;
+      }
+      if (!node.data || typeof node.data !== 'object' || Array.isArray(node.data)) {
+        return `Invalid node at ${pathLabel}[${i}]: missing valid "data" object.`;
+      }
+      if (node.type === 'if') {
+        if (node.data.trueBranch !== undefined) {
+          const err = FlowchartModel.validateNodeList(node.data.trueBranch, `${pathLabel}[${i}].data.trueBranch`);
+          if (err) return err;
+        }
+        if (node.data.falseBranch !== undefined) {
+          const err = FlowchartModel.validateNodeList(node.data.falseBranch, `${pathLabel}[${i}].data.falseBranch`);
+          if (err) return err;
+        }
+      } else if (node.type === 'while' || node.type === 'for' || node.type === 'do') {
+        if (node.data.body !== undefined) {
+          const err = FlowchartModel.validateNodeList(node.data.body, `${pathLabel}[${i}].data.body`);
+          if (err) return err;
+        }
+      }
+    }
+    return null;
+  }
+
+  static validateProgramData(parsed) {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return 'Root flowchart data must be a JSON object.';
+    }
+    if (!Array.isArray(parsed.nodes) || parsed.nodes.length < 2) {
+      return 'Flowchart must contain a "nodes" array with at least Start and End.';
+    }
+    const rootErr = FlowchartModel.validateNodeList(parsed.nodes, 'nodes');
+    if (rootErr) return rootErr;
+
+    if (parsed.functions !== undefined) {
+      if (!Array.isArray(parsed.functions)) {
+        return 'Invalid "functions": expected an array.';
+      }
+      for (let i = 0; i < parsed.functions.length; i++) {
+        const fn = parsed.functions[i];
+        if (!fn || typeof fn !== 'object' || Array.isArray(fn)) {
+          return `Invalid function at functions[${i}].`;
+        }
+        if (typeof fn.id !== 'string' || !fn.id.trim()) {
+          return `Invalid function at functions[${i}]: missing valid "id".`;
+        }
+        if (typeof fn.name !== 'string' || !fn.name.trim()) {
+          return `Invalid function at functions[${i}]: missing valid "name".`;
+        }
+        if (!Array.isArray(fn.nodes) || fn.nodes.length < 2) {
+          return `Invalid function "${fn.name}": missing valid "nodes" array.`;
+        }
+        const fnErr = FlowchartModel.validateNodeList(fn.nodes, `functions[${i}].nodes`);
+        if (fnErr) return fnErr;
+      }
+    }
+    return null;
+  }
+
   loadJSON(jsonStr, recordHistory = false) {
+    this.lastLoadError = null;
     try {
       const parsed = typeof jsonStr === 'string' ? JSON.parse(jsonStr) : jsonStr;
-      if (parsed && Array.isArray(parsed.nodes)) {
-        if (recordHistory) this.pushHistory();
-        if (!Array.isArray(parsed.functions)) parsed.functions = [];
-        this.program = parsed;
-        this.activeFunctionId = 'main';
-        this.notify();
-        return true;
+      const validationErr = FlowchartModel.validateProgramData(parsed);
+      if (validationErr) {
+        this.lastLoadError = validationErr;
+        console.error('Invalid flowchart JSON:', validationErr);
+        return false;
       }
-      return false;
+      if (recordHistory) this.pushHistory();
+      if (!Array.isArray(parsed.functions)) parsed.functions = [];
+      this.program = parsed;
+      this.activeFunctionId = 'main';
+      this.notify();
+      return true;
     } catch (e) {
+      this.lastLoadError = e.message;
       console.error('Failed to parse flowchart JSON', e);
       return false;
     }

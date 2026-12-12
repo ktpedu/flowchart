@@ -14,7 +14,7 @@ export const i18n = {
       pageTitle: 'Flowchart Simulator - โปรแกรมจำลองการทำงานของผังงาน',
 
       // Navbar Actions & Tooltips
-      run: 'รัน (F5)',
+      run: 'รัน',
       step: 'ทีละขั้นตอน (F10)',
       pause: 'หยุดชั่วคราว',
       stop: 'รีเซ็ต (หยุด)',
@@ -214,7 +214,7 @@ export const i18n = {
       pageTitle: 'Flowchart Simulator - Interactive Flowchart Runner',
 
       // Navbar Actions & Tooltips
-      run: 'Run (F5)',
+      run: 'Run',
       step: 'Step (F10)',
       pause: 'Pause',
       stop: 'Reset (Stop)',

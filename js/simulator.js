@@ -18,6 +18,11 @@ export class Simulator {
     this.variables = {}; // Current active scope variables
     this.status = 'idle'; // 'idle' | 'running' | 'paused' | 'waiting_input' | 'finished' | 'error'
     this.speed = 400;
+    this.batchSize = 500;
+    this._inBatch = false;
+    this._dirtyVars = false;
+    this._dirtyTurtle = false;
+    this._dirtyFiles = false;
     this.breakpoints = new Set();
     this.currentNodeId = null;
     this.stepCount = 0;
@@ -113,7 +118,7 @@ export class Simulator {
     const casted = Evaluator.castToType(value, existing.type, isFromUserInput);
     existing.value = casted;
     existing.lastModified = Date.now();
-    this.onVariableUpdate(existing.name, existing);
+    this._notifyVariableUpdate(existing.name, existing);
     return casted;
   }
 
@@ -138,7 +143,7 @@ export class Simulator {
     const casted = Evaluator.castToType(value, existing.type, isFromUserInput);
     existing.arrayData[idx] = casted;
     existing.lastModified = Date.now();
-    this.onVariableUpdate(existing.name, existing);
+    this._notifyVariableUpdate(existing.name, existing);
     return casted;
   }
 
@@ -155,11 +160,63 @@ export class Simulator {
     this.speed = Math.max(0, Math.min(2000, ms));
   }
 
+  _notifyVariableUpdate(name, val) {
+    if (this._inBatch) {
+      this._dirtyVars = true;
+      return;
+    }
+    this.onVariableUpdate(name, val);
+  }
+
+  _notifyTurtleUpdate() {
+    if (this._inBatch) {
+      this._dirtyTurtle = true;
+      return;
+    }
+    this.onTurtleUpdate(this.turtle);
+  }
+
+  _notifyFilesUpdate() {
+    if (this._inBatch) {
+      this._dirtyFiles = true;
+      return;
+    }
+    this.onFilesUpdate(this.getVirtualFilesSnapshot());
+  }
+
+  _notifyNodeHighlight(nodeId) {
+    if (this._inBatch) return;
+    this.onNodeHighlight(nodeId);
+  }
+
+  _flushBatchUi(highlightNodeId) {
+    this._inBatch = false;
+    if (this._dirtyVars) {
+      this._dirtyVars = false;
+      this.onVariableUpdate(null, null);
+    }
+    if (this._dirtyTurtle) {
+      this._dirtyTurtle = false;
+      this.onTurtleUpdate(this.turtle);
+    }
+    if (this._dirtyFiles) {
+      this._dirtyFiles = false;
+      this.onFilesUpdate(this.getVirtualFilesSnapshot());
+    }
+    if (highlightNodeId !== undefined) {
+      this.onNodeHighlight(highlightNodeId);
+    }
+  }
+
   reset() {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    this._inBatch = false;
+    this._dirtyVars = false;
+    this._dirtyTurtle = false;
+    this._dirtyFiles = false;
     this.variables = {};
     this.stack = [];
     this.callDepth = 0;
@@ -654,7 +711,7 @@ export class Simulator {
       delete this.variables[vName];
     }
     frame.declaredVars = [];
-    this.onVariableUpdate(null, null);
+    this._notifyVariableUpdate(null, null);
   }
 
   start(autoRun = true) {
@@ -696,6 +753,49 @@ export class Simulator {
 
   runLoop() {
     if (this.status !== 'running') return;
+
+    // Instant / Turbo mode (speed === 0): execute steps in fast synchronous batches per event-loop tick
+    if (this.speed === 0) {
+      this._inBatch = true;
+      let executed = 0;
+
+      while (executed < this.batchSize && this.status === 'running') {
+        const hasMore = this.executeOneStep();
+        executed++;
+
+        if (!hasMore) {
+          this._flushBatchUi(null);
+          if (this.status === 'running') {
+            this.setStatus('finished');
+            this.onNodeHighlight(null);
+          }
+          return;
+        }
+
+        if (this.status !== 'running') {
+          // Stopped for input, error, or pause
+          this._flushBatchUi(this.currentNodeId);
+          return;
+        }
+
+        const nextNode = this.getCurrentNode();
+        if (nextNode && this.breakpoints.has(nextNode.id)) {
+          this.currentNodeId = nextNode.id;
+          this._flushBatchUi(nextNode.id);
+          this.setStatus('paused');
+          return;
+        }
+      }
+
+      // Yield to browser between batches so UI stays responsive and Stop/Pause works immediately
+      this._flushBatchUi(this.currentNodeId);
+      if (this.status === 'running') {
+        this.timer = setTimeout(() => {
+          this.runLoop();
+        }, 0);
+      }
+      return;
+    }
 
     const hasMore = this.executeOneStep();
     if (!hasMore) {
@@ -794,7 +894,7 @@ export class Simulator {
         this.stack.pop();
         this.callDepth = Math.max(0, this.callDepth - 1);
         this.variables = frame.savedVars;
-        this.onVariableUpdate(null, null);
+        this._notifyVariableUpdate(null, null);
         this.onFunctionSwitch(frame.callerFnId || 'main');
         return this.executeOneStep();
       } else if (frame.type === 'while') {
@@ -861,7 +961,7 @@ export class Simulator {
 
     const node = frame.nodes[frame.index];
     this.currentNodeId = node.id;
-    this.onNodeHighlight(node.id);
+    this._notifyNodeHighlight(node.id);
 
     try {
       this.executeNode(node, frame);
@@ -939,7 +1039,7 @@ export class Simulator {
           if (frame && Array.isArray(frame.declaredVars)) {
             frame.declaredVars.push(varName);
           }
-          this.onVariableUpdate(varName, this.variables[varName]);
+          this._notifyVariableUpdate(varName, this.variables[varName]);
         }
 
         frame.index++;
@@ -1164,7 +1264,7 @@ export class Simulator {
 
         this.variables = calleeVars;
         this.callDepth++;
-        this.onVariableUpdate(null, null);
+        this._notifyVariableUpdate(null, null);
         this.onFunctionSwitch(targetFn.id);
 
         this.stack.push({
@@ -1199,7 +1299,7 @@ export class Simulator {
         }
         this.turtle.x = nx;
         this.turtle.y = ny;
-        this.onTurtleUpdate(this.turtle);
+        this._notifyTurtleUpdate();
         frame.index++;
         break;
       }
@@ -1211,14 +1311,14 @@ export class Simulator {
         }
         if (node.data.direction === 'left') this.turtle.angle -= deg;
         else this.turtle.angle += deg;
-        this.onTurtleUpdate(this.turtle);
+        this._notifyTurtleUpdate();
         frame.index++;
         break;
       }
 
       case 'clear': {
         this.turtle.segments = [];
-        this.onTurtleUpdate(this.turtle);
+        this._notifyTurtleUpdate();
         frame.index++;
         break;
       }
@@ -1227,14 +1327,14 @@ export class Simulator {
         this.turtle.x = 0;
         this.turtle.y = 0;
         this.turtle.angle = -90;
-        this.onTurtleUpdate(this.turtle);
+        this._notifyTurtleUpdate();
         frame.index++;
         break;
       }
 
       case 'pen': {
         this.turtle.penDown = node.data.mode !== 'up';
-        this.onTurtleUpdate(this.turtle);
+        this._notifyTurtleUpdate();
         frame.index++;
         break;
       }
@@ -1260,7 +1360,7 @@ export class Simulator {
           this.openFiles.set(cleanName, { mode: 'write', cursor: 0 });
         }
         this.activeFileName = cleanName;
-        this.onFilesUpdate(this.getVirtualFilesSnapshot());
+        this._notifyFilesUpdate();
         frame.index++;
         break;
       }
@@ -1277,7 +1377,7 @@ export class Simulator {
         const lines = this.virtualFiles.get(targetFile) || [];
         lines.push(String(val));
         this.virtualFiles.set(targetFile, lines);
-        this.onFilesUpdate(this.getVirtualFilesSnapshot());
+        this._notifyFilesUpdate();
         frame.index++;
         break;
       }
@@ -1322,7 +1422,7 @@ export class Simulator {
           const remaining = Array.from(this.openFiles.keys());
           this.activeFileName = remaining.length ? remaining[remaining.length - 1] : null;
         }
-        this.onFilesUpdate(this.getVirtualFilesSnapshot());
+        this._notifyFilesUpdate();
         frame.index++;
         break;
       }
@@ -1338,7 +1438,11 @@ export class Simulator {
   }
 
   handleError(msg, nodeId) {
-    if (this.timer) clearTimeout(this.timer);
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this._flushBatchUi(nodeId || this.currentNodeId);
     this.setStatus('error');
     this.onError(msg, nodeId || this.currentNodeId);
   }

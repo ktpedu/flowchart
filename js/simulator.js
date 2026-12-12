@@ -23,6 +23,7 @@ export class Simulator {
     this._dirtyVars = false;
     this._dirtyTurtle = false;
     this._dirtyFiles = false;
+    this._pendingOutputs = [];
     this.breakpoints = new Set();
     this.currentNodeId = null;
     this.stepCount = 0;
@@ -51,6 +52,7 @@ export class Simulator {
     this.onNodeHighlight = () => {};
     this.onVariableUpdate = () => {};
     this.onOutput = () => {};
+    this.onOutputBatch = null;
     this.onInputRequest = () => {};
     this.onError = () => {};
     this.onClearConsole = () => {};
@@ -184,6 +186,14 @@ export class Simulator {
     this.onFilesUpdate(this.getVirtualFilesSnapshot());
   }
 
+  _notifyOutput(text, newline) {
+    if (this._inBatch) {
+      this._pendingOutputs.push({ text, newline });
+      return;
+    }
+    this.onOutput(text, newline);
+  }
+
   _notifyNodeHighlight(nodeId) {
     if (this._inBatch) return;
     this.onNodeHighlight(nodeId);
@@ -191,6 +201,17 @@ export class Simulator {
 
   _flushBatchUi(highlightNodeId) {
     this._inBatch = false;
+    if (this._pendingOutputs.length > 0) {
+      const batch = this._pendingOutputs;
+      this._pendingOutputs = [];
+      if (typeof this.onOutputBatch === 'function') {
+        this.onOutputBatch(batch);
+      } else {
+        for (const item of batch) {
+          this.onOutput(item.text, item.newline);
+        }
+      }
+    }
     if (this._dirtyVars) {
       this._dirtyVars = false;
       this.onVariableUpdate(null, null);
@@ -217,6 +238,7 @@ export class Simulator {
     this._dirtyVars = false;
     this._dirtyTurtle = false;
     this._dirtyFiles = false;
+    this._pendingOutputs = [];
     this.variables = {};
     this.stack = [];
     this.callDepth = 0;
@@ -763,12 +785,13 @@ export class Simulator {
         const hasMore = this.executeOneStep();
         executed++;
 
-        if (!hasMore) {
+        if (!hasMore || this.status === 'finished') {
+          this.currentNodeId = null;
           this._flushBatchUi(null);
           if (this.status === 'running') {
             this.setStatus('finished');
-            this.onNodeHighlight(null);
           }
+          this.onNodeHighlight(null);
           return;
         }
 
@@ -788,7 +811,8 @@ export class Simulator {
       }
 
       // Yield to browser between batches so UI stays responsive and Stop/Pause works immediately
-      this._flushBatchUi(this.currentNodeId);
+      const highlightTarget = this.status === 'finished' ? null : this.currentNodeId;
+      this._flushBatchUi(highlightTarget);
       if (this.status === 'running') {
         this.timer = setTimeout(() => {
           this.runLoop();
@@ -798,11 +822,12 @@ export class Simulator {
     }
 
     const hasMore = this.executeOneStep();
-    if (!hasMore) {
+    if (!hasMore || this.status === 'finished') {
+      this.currentNodeId = null;
       if (this.status === 'running') {
         this.setStatus('finished');
-        this.onNodeHighlight(null);
       }
+      this.onNodeHighlight(null);
       return;
     }
 
@@ -830,11 +855,12 @@ export class Simulator {
 
     this.setStatus('paused');
     const hasMore = this.executeOneStep();
-    if (!hasMore) {
-      if (this.status !== 'error') {
+    if (!hasMore || this.status === 'finished') {
+      this.currentNodeId = null;
+      if (this.status !== 'error' && this.status !== 'finished') {
         this.setStatus('finished');
-        this.onNodeHighlight(null);
       }
+      this.onNodeHighlight(null);
     }
   }
 
@@ -986,6 +1012,12 @@ export class Simulator {
           frame.index = frame.nodes.length;
         } else {
           this.stack = [];
+          this.currentNodeId = null;
+          if (this._inBatch) {
+            this._flushBatchUi(null);
+          } else {
+            this.onNodeHighlight(null);
+          }
           this.setStatus('finished');
         }
         break;
@@ -1074,7 +1106,7 @@ export class Simulator {
         const outVal = typeof res === 'boolean'
           ? (res ? (isTh ? 'จริง' : 'true') : (isTh ? 'เท็จ' : 'false'))
           : String(res);
-        this.onOutput(outVal, newline !== false);
+        this._notifyOutput(outVal, newline !== false);
         frame.index++;
         break;
       }
@@ -1117,6 +1149,9 @@ export class Simulator {
             : `Please enter value for '${displayTarget}' (${localizedType}):`);
 
         const prevStatus = this.status;
+        if (this._inBatch) {
+          this._flushBatchUi(node.id);
+        }
         this.setStatus('waiting_input');
 
         this.onInputRequest(displayTarget, promptText, (inputStr) => {

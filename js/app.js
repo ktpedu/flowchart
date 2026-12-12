@@ -25,6 +25,7 @@ class App {
     this.pendingInsertInfo = null;
     this.editingNodeId = null;
     this.copiedNode = null;
+    this.MAX_CONSOLE_LINES = 2000;
 
     this.init();
   }
@@ -157,7 +158,11 @@ class App {
 
     this.simulator.onOutput = (text, newline) => {
       this.appendConsoleOutput(text, newline !== false);
-      // If output occurs, switch tab to console if on mobile
+      this.ensureConsoleVisibleOnMobile();
+    };
+
+    this.simulator.onOutputBatch = (batch) => {
+      this.appendConsoleOutputsBatch(batch);
       this.ensureConsoleVisibleOnMobile();
     };
 
@@ -1575,7 +1580,76 @@ class App {
     if (newline) {
       this._pendingInlineOutEl = null;
     }
+    this.trimConsoleLines(consoleOutput);
     consoleOutput.scrollTop = consoleOutput.scrollHeight;
+  }
+
+  appendConsoleOutputsBatch(chunks) {
+    if (!chunks || chunks.length === 0) return;
+    const consoleOutput = document.getElementById('console-output');
+    if (!consoleOutput) return;
+
+    const maxLines = this.MAX_CONSOLE_LINES || 2000;
+    let items = chunks;
+    let truncatedInBatch = false;
+    if (items.length > maxLines) {
+      items = items.slice(items.length - maxLines);
+      this._pendingInlineOutEl = null;
+      truncatedInBatch = true;
+    }
+
+    const frag = document.createDocumentFragment();
+    let inlineEl = (this._pendingInlineOutEl && consoleOutput.contains(this._pendingInlineOutEl))
+      ? this._pendingInlineOutEl
+      : null;
+
+    for (let i = 0; i < items.length; i++) {
+      const { text, newline } = items[i];
+      if (inlineEl) {
+        inlineEl.textContent += text;
+      } else {
+        const line = document.createElement('div');
+        line.className = 'console-line console-line-out';
+        line.textContent = text;
+        frag.appendChild(line);
+        inlineEl = line;
+      }
+      if (newline !== false) {
+        inlineEl = null;
+      }
+    }
+
+    this._pendingInlineOutEl = inlineEl;
+    consoleOutput.appendChild(frag);
+    this.trimConsoleLines(consoleOutput, truncatedInBatch);
+    consoleOutput.scrollTop = consoleOutput.scrollHeight;
+  }
+
+  trimConsoleLines(consoleOutput, forceNotice = false) {
+    const maxLines = this.MAX_CONSOLE_LINES || 2000;
+    let trimmed = forceNotice;
+    const excess = consoleOutput.childElementCount - maxLines;
+    if (excess > 0) {
+      trimmed = true;
+      for (let i = 0; i < excess; i++) {
+        const first = consoleOutput.firstElementChild;
+        if (!first) break;
+        if (first === this._pendingInlineOutEl) this._pendingInlineOutEl = null;
+        first.remove();
+      }
+    }
+    if (trimmed) {
+      const first = consoleOutput.firstElementChild;
+      if (!first || !first.hasAttribute('data-console-truncated')) {
+        const notice = document.createElement('div');
+        notice.className = 'console-line console-line-system';
+        notice.setAttribute('data-console-truncated', '1');
+        notice.textContent = i18n.currentLang === 'th'
+          ? `… (แสดงเฉพาะ ${maxLines.toLocaleString()} บรรทัดล่าสุด)`
+          : `… (showing latest ${maxLines.toLocaleString()} lines)`;
+        consoleOutput.insertBefore(notice, consoleOutput.firstChild);
+      }
+    }
   }
 
   appendConsoleLine(text, cssClass = 'console-line-out') {
@@ -1589,6 +1663,7 @@ class App {
     line.className = `console-line ${cssClass}`;
     line.textContent = text;
     consoleOutput.appendChild(line);
+    this.trimConsoleLines(consoleOutput);
     consoleOutput.scrollTop = consoleOutput.scrollHeight;
   }
 
@@ -1914,9 +1989,14 @@ class App {
   }
 
   ensureConsoleVisibleOnMobile() {
+    const consolePanel = document.getElementById('tab-panel-console');
+    const isConsoleActive = consolePanel && consolePanel.classList.contains('active');
     if (window.innerWidth <= 768) {
+      const sidebar = document.getElementById('sidebar');
+      if (sidebar && sidebar.classList.contains('mobile-open') && isConsoleActive) return;
       this.switchMobileView('console');
     } else {
+      if (isConsoleActive) return;
       this.switchSidebarTab('console');
     }
   }
@@ -2013,7 +2093,7 @@ class App {
     clearTimeout(this._toastTimeout);
     this._toastTimeout = setTimeout(() => {
       toast.classList.remove('show');
-    }, 2800);
+    }, 2200);
   }
 
   // Professional Centered Error Dialog

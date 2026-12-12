@@ -552,5 +552,88 @@ test('Renderer: active highlight clears cleanly & escapes special nodeId selecto
   }
 });
 
+await asyncTest('Instant mode (speed = 0): batches 5,000 outputs rapidly & clears highlight on finish in all modes', async () => {
+  const outLoopProg = {
+    id: 'root', name: 'Main',
+    nodes: [
+      { id: 's', type: 'start', data: {} },
+      { id: 'd1', type: 'declare', data: { name: 'i', varType: 'Integer', isArray: false } },
+      { id: 'f1', type: 'for', data: { variable: 'i', start: '1', end: '5000', step: '1', direction: 'inc', body: [
+        { id: 'o1', type: 'output', data: { expression: '"2 x " & i & " = " & (2 * i)', newline: true } }
+      ] } },
+      { id: 'e', type: 'end', data: {} }
+    ],
+    functions: []
+  };
+
+  // 1. Instant mode with onOutputBatch
+  const model = new FlowchartModel();
+  assert.equal(model.loadJSON(outLoopProg), true);
+  const sim = new Simulator(model);
+  sim.setSpeed(0);
+  let batchCalls = 0;
+  let totalOutputs = 0;
+  let lastHighlight = 'NOT_CALLED';
+  let statusAtFinish = null;
+  sim.onOutputBatch = (batch) => {
+    batchCalls++;
+    totalOutputs += batch.length;
+  };
+  sim.onNodeHighlight = (id) => { lastHighlight = id; };
+
+  const t0 = Date.now();
+  await new Promise((resolve) => {
+    sim.onStatusChange = (st) => {
+      if (st === 'finished' || st === 'error') {
+        statusAtFinish = st;
+        resolve();
+      }
+    };
+    sim.start(true);
+  });
+  const elapsed = Date.now() - t0;
+  assert.equal(statusAtFinish, 'finished');
+  assert.equal(totalOutputs, 5000);
+  assert.ok(batchCalls < 100, `Expected batched outputs (<100 DOM flushes), got ${batchCalls}`);
+  assert.ok(elapsed < 1500, `Expected 5,000-output instant loop in <1500ms, took ${elapsed}ms`);
+  assert.equal(lastHighlight, null, `Expected highlight cleared (null) after instant finish, got ${lastHighlight}`);
+
+  // 2. Normal mode (speed > 0) must ALSO clear highlight (null) when end node finishes
+  const tinyProg = {
+    id: 'root', name: 'Main',
+    nodes: [
+      { id: 's', type: 'start', data: {} },
+      { id: 'o1', type: 'output', data: { expression: '"hi"', newline: true } },
+      { id: 'e', type: 'end', data: {} }
+    ],
+    functions: []
+  };
+  const mNorm = new FlowchartModel();
+  mNorm.loadJSON(tinyProg);
+  const simNorm = new Simulator(mNorm);
+  simNorm.setSpeed(5);
+  let normLastHighlight = 'NOT_CALLED';
+  simNorm.onNodeHighlight = (id) => { normLastHighlight = id; };
+  await new Promise((resolve) => {
+    simNorm.onStatusChange = (st) => {
+      if (st === 'finished' || st === 'error') resolve();
+    };
+    simNorm.start(true);
+  });
+  assert.equal(normLastHighlight, null, `Expected highlight cleared (null) after normal finish, got ${normLastHighlight}`);
+
+  // 3. Step mode must ALSO clear highlight (null) when end node finishes
+  const mStep = new FlowchartModel();
+  mStep.loadJSON(tinyProg);
+  const simStep = new Simulator(mStep);
+  let stepLastHighlight = 'NOT_CALLED';
+  simStep.onNodeHighlight = (id) => { stepLastHighlight = id; };
+  simStep.start(false);
+  let g = 0;
+  while (simStep.status === 'paused' && g++ < 20) simStep.step();
+  assert.equal(simStep.status, 'finished');
+  assert.equal(stepLastHighlight, null, `Expected highlight cleared (null) after step finish, got ${stepLastHighlight}`);
+});
+
 console.log(`\nTest Summary: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

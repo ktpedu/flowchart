@@ -1191,7 +1191,7 @@ export class FlowchartRenderer {
       location: 'body',
       index: 0
     }, '#16a34a', 'arrow-green');
-    out += `<text x="${cx + 12}" y="${y + h + 16}" fill="#16a34a" font-size="11" font-weight="700">${this.escapeXml(i18n.t('branchTrue'))}</text>`;
+    out += `<text class="branch-label-true" x="${cx + 12}" y="${y + h + 16}" font-size="11" font-weight="700">${this.escapeXml(i18n.t('branchTrue'))}</text>`;
 
     const bodyBottomY = bodyTopY + Math.max(bodyLayout.height, 40);
     if (bodyNodes.length > 0) {
@@ -1218,7 +1218,7 @@ export class FlowchartRenderer {
     const exitX = cx + item.rightWidth - 10;
     const exitY = y + item.height;
     out += `<path d="M ${cx + w / 2} ${y + h / 2} L ${exitX} ${y + h / 2} L ${exitX} ${exitY - 10} L ${cx} ${exitY - 10} L ${cx} ${exitY}" fill="none" stroke="#dc2626" stroke-width="2" />`;
-    out += `<text x="${cx + w / 2 + 10}" y="${y + h / 2 - 6}" fill="#dc2626" font-size="11" font-weight="700">${this.escapeXml(i18n.t('branchFalse'))}</text>`;
+    out += `<text class="branch-label-false" x="${cx + w / 2 + 10}" y="${y + h / 2 - 6}" font-size="11" font-weight="700">${this.escapeXml(i18n.t('branchFalse'))}</text>`;
 
     return out;
   }
@@ -1261,7 +1261,7 @@ export class FlowchartRenderer {
       location: 'body',
       index: 0
     }, '#16a34a', 'arrow-green');
-    out += `<text x="${cx + 12}" y="${y + h + 16}" fill="#16a34a" font-size="11" font-weight="700">${this.escapeXml(i18n.t('branchNext'))}</text>`;
+    out += `<text class="branch-label-true" x="${cx + 12}" y="${y + h + 16}" font-size="11" font-weight="700">${this.escapeXml(i18n.t('branchNext'))}</text>`;
 
     const bodyBottomY = bodyTopY + Math.max(bodyLayout.height, 40);
     if (bodyNodes.length > 0) {
@@ -1288,7 +1288,7 @@ export class FlowchartRenderer {
     const exitX = cx + item.rightWidth - 10;
     const exitY = y + item.height;
     out += `<path d="M ${cx + w / 2} ${y + h / 2} L ${exitX} ${y + h / 2} L ${exitX} ${exitY - 10} L ${cx} ${exitY - 10} L ${cx} ${exitY}" fill="none" stroke="#dc2626" stroke-width="2" />`;
-    out += `<text x="${cx + w / 2 + 10}" y="${y + h / 2 - 6}" fill="#dc2626" font-size="11" font-weight="700">${this.escapeXml(i18n.t('branchDone'))}</text>`;
+    out += `<text class="branch-label-false" x="${cx + w / 2 + 10}" y="${y + h / 2 - 6}" font-size="11" font-weight="700">${this.escapeXml(i18n.t('branchDone'))}</text>`;
 
     return out;
   }
@@ -1357,8 +1357,8 @@ export class FlowchartRenderer {
     // Loop back arrow (True condition)
     const loopReturnX = cx - item.leftWidth + 10;
     out += `<path d="M ${cx - w / 2} ${condY + h / 2} L ${loopReturnX} ${condY + h / 2} L ${loopReturnX} ${y + 8} L ${cx - 6} ${y + 8}" fill="none" stroke="#ed8936" stroke-width="2" marker-end="url(#arrow)" />`;
-    out += `<text x="${loopReturnX + 8}" y="${condY + h / 2 - 6}" fill="#16a34a" font-size="11" font-weight="700">${this.escapeXml(i18n.t('branchTrue'))}</text>`;
-    out += `<text x="${cx + 12}" y="${condY + h + 14}" fill="#dc2626" font-size="11" font-weight="700">${this.escapeXml(i18n.t('branchFalse'))}</text>`;
+    out += `<text class="branch-label-true" x="${loopReturnX + 8}" y="${condY + h / 2 - 6}" font-size="11" font-weight="700">${this.escapeXml(i18n.t('branchTrue'))}</text>`;
+    out += `<text class="branch-label-false" x="${cx + 12}" y="${condY + h + 14}" font-size="11" font-weight="700">${this.escapeXml(i18n.t('branchFalse'))}</text>`;
 
     return out;
   }
@@ -1381,6 +1381,12 @@ export class FlowchartRenderer {
     // Ensure exported SVG/PNG (always on white background) has crisp dark text/lines regardless of active theme
     svgClone.querySelectorAll('.branch-label').forEach(el => {
       el.setAttribute('fill', '#334155');
+    });
+    svgClone.querySelectorAll('.branch-label-true').forEach(el => {
+      el.setAttribute('fill', '#15803d');
+    });
+    svgClone.querySelectorAll('.branch-label-false').forEach(el => {
+      el.setAttribute('fill', '#dc2626');
     });
     svgClone.querySelectorAll('.connector-path').forEach(el => {
       el.setAttribute('stroke', '#374151');

@@ -29,6 +29,8 @@
   --console-input: #4ade80;
   --console-error: #f87171;
   --branch-label-color: #e2e8f0;
+  --branch-true-color: #4ade80;
+  --branch-false-color: #f87171;
   --connector-color: #94a3b8;
 
   --sidebar-width: 380px;
@@ -60,6 +62,8 @@
   --console-bg: #1e293b;
   --console-text: #f8fafc;
   --branch-label-color: #334155;
+  --branch-true-color: #15803d;
+  --branch-false-color: #dc2626;
   --connector-color: #374151;
 }
 
@@ -399,6 +403,14 @@ html, body {
 
 .branch-label {
   fill: var(--branch-label-color);
+}
+
+.branch-label-true {
+  fill: var(--branch-true-color);
+}
+
+.branch-label-false {
+  fill: var(--branch-false-color);
 }
 
 .connector-path {
@@ -1145,17 +1157,17 @@ html, body {
   color: var(--accent-blue);
 }
 
-/* Toast Notifications (Top-center below navbar so it never covers console input or zoom controls) */
+/* Toast Notifications (Bottom-left of canvas next to zoom controls so it never covers sidebar tabs, console input, or start node) */
 .toast {
   position: fixed;
-  top: calc(var(--header-height) + 12px);
-  left: 50%;
-  bottom: auto;
+  bottom: 18px;
+  left: 76px;
+  top: auto;
   right: auto;
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
   border-left: 4px solid var(--accent-blue);
-  padding: 10px 18px;
+  padding: 10px 16px;
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
   font-size: 13px;
@@ -1164,14 +1176,14 @@ html, body {
   align-items: center;
   gap: 10px;
   pointer-events: none;
-  max-width: calc(100vw - 32px);
-  transform: translate(-50%, -24px);
+  max-width: min(360px, calc(100vw - 100px));
+  transform: translateY(24px);
   opacity: 0;
-  transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.25s ease;
+  transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.22s ease;
 }
 
 .toast.show {
-  transform: translate(-50%, 0);
+  transform: translateY(0);
   opacity: 1;
 }
 
@@ -2552,11 +2564,17 @@ html, body {
   }
 
   .toast {
-    top: calc(var(--header-height) + 10px);
+    top: auto;
+    bottom: calc(var(--bottom-bar-height) + 12px + env(safe-area-inset-bottom, 0px));
     left: 50%;
     right: auto;
-    bottom: auto;
+    max-width: calc(100vw - 28px);
+    transform: translate(-50%, 24px);
     justify-content: center;
+  }
+
+  .toast.show {
+    transform: translate(-50%, 0);
   }
 
   .canvas-floating-controls {

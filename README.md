@@ -33,5 +33,13 @@ python -m http.server 8000
 npm test
 ```
 
+## การอัปเดตเวอร์ชันกัน Cache ก่อน Push (Cache-Busting)
+
+ก่อนอัปเดตขึ้น GitHub Pages สามารถรันคำสั่งเดียวเพื่ออัปเลข `?v=...` ใน `package.json`, `index.html` (`style.css`, `favicon.svg`, `app.js`) และ `importmap` ของไฟล์ `js/*.js` ทุกตัวพร้อมกัน:
+
+```bash
+npm run bump
+```
+
 ## ผู้พัฒนา
 ครูปณิฏฐา บุญยงค์ — กลุ่มสาระการเรียนรู้วิทยาศาสตร์และเทคโนโลยี

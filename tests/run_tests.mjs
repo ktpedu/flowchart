@@ -6,6 +6,9 @@
  */
 
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { validateIdentifier, validateDeclareNames } from '../js/validator.js';
 import { Evaluator } from '../js/evaluator.js';
 import { FlowchartModel } from '../js/model.js';
@@ -703,6 +706,24 @@ await asyncTest('Runtime error (division by zero) preserves highlight on offendi
     assert.equal(sim.status, 'error');
     assert.equal(errNodeId, 'out_div');
     assert.equal(lastHighlight, 'out_div', `Step mode cleared error highlight: got ${lastHighlight}`);
+  }
+});
+
+test('Cache-busting importmap in index.html stays synced with package.json & js/*.js', () => {
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
+  const html = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  const ver = pkg.version;
+
+  assert.ok(html.includes(`href="style.css?v=${ver}"`), `style.css missing ?v=${ver}`);
+  assert.ok(html.includes(`src="js/app.js?v=${ver}"`), `js/app.js missing ?v=${ver}`);
+
+  const m = html.match(/<script type="importmap">([\s\S]*?)<\/script>/);
+  assert.ok(m, 'Missing <script type="importmap"> in index.html');
+  const map = JSON.parse(m[1]);
+  const jsFiles = fs.readdirSync(path.join(rootDir, 'js')).filter(f => f.endsWith('.js'));
+  for (const f of jsFiles) {
+    assert.equal(map.imports[`./js/${f}`], `./js/${f}?v=${ver}`, `Missing or outdated importmap entry for ${f}`);
   }
 });
 
